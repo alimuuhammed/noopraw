@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.analytics.AnalyticsEngine
 import com.noop.analytics.DaytimeStress
 import com.noop.analytics.SleepEditGuard
+import com.noop.analytics.SleepBreathing
 import com.noop.data.DailyMetric
 import com.noop.data.SleepSession
 import com.noop.data.WhoopRepository
@@ -262,6 +263,24 @@ fun SleepNightScreen(
         weekStress = runCatching { loadSleepStress(vm, weekSlots) }.getOrDefault(emptyList())
     }
 
+    // The navigated night's breathing read (5/MG SpO2 percent + HR) and the trailing week's dips/hour.
+    var breathing by remember { mutableStateOf<SleepBreathing.Night?>(null) }
+    LaunchedEffect(night) {
+        breathing = runCatching {
+            val onset = night?.heroOnsetTs
+            val wake = night?.heroWakeTs
+            if (onset == null || wake == null || wake <= onset) null else loadBreathing(vm, onset, wake)
+        }.getOrNull()
+    }
+    var breathingWeek by remember { mutableStateOf<Double?>(null) }
+    LaunchedEffect(weekSlots) {
+        breathingWeek = runCatching {
+            SleepBreathing.weeklyDipsPerHour(
+                weekSlots.mapNotNull { it.span }.map { (on, off) -> loadBreathing(vm, on, off) },
+            )
+        }.getOrNull()
+    }
+
     // Jump to a night by its (local) wake-day. navDays is newest-day-first, so the day's index IS its offset.
     val onPickNightDate: (LocalDate) -> Unit = { targetDate ->
         val targetStr = targetDate.toString()
@@ -463,6 +482,10 @@ fun SleepNightScreen(
                     )
                 }
             }
+            if (night != null) {
+                item { Spacer(Modifier.height(Metrics.selectorTopUp)) }
+                item { SleepBreathingCard(night = breathing, weekPerHour = breathingWeek) }
+            }
             night?.session?.let { s ->
                 item { Spacer(Modifier.height(Metrics.selectorTopUp)) }
                 item {
@@ -596,6 +619,18 @@ internal suspend fun loadSleepStress(
             )
         }
     }
+}
+
+/** Rows read per night for the breathing card: a 14 h night of 1 Hz readings. */
+private const val BREATHING_ROW_LIMIT = 60_000
+
+/** One night's [SleepBreathing] read over the registry read scope. */
+internal suspend fun loadBreathing(vm: AppViewModel, onsetTs: Long, wakeTs: Long): SleepBreathing.Night? {
+    val spo2 = vm.repo.spo2PctSamplesUnion(onsetTs, wakeTs, BREATHING_ROW_LIMIT).map { it.ts to it.pct }
+    if (spo2.isEmpty()) return null
+    val hr = vm.repo.hrSamplesUnion(onsetTs - SleepBreathing.HR_PRE_SEC, wakeTs + SleepBreathing.HR_POST_SEC, BREATHING_ROW_LIMIT)
+        .map { it.ts to it.bpm }
+    return SleepBreathing.analyze(spo2, hr, onsetTs, wakeTs)
 }
 
 /** Default bounds for a nap the user is about to log: half an hour, an hour after the night's wake. */
