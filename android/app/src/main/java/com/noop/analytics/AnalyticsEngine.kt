@@ -34,6 +34,20 @@ import kotlin.math.roundToLong
  */
 object AnalyticsEngine {
 
+    /** Nightly HRV that drops repeated beats (seq > 0) when whoop-rs refuses the night for duplicates,
+     *  then falls back to the unchecked read so a double-stored night still scores. */
+    internal fun nightlyHrvDeduped(
+        start: Long, end: Long, rr: List<com.noop.data.RrInterval>, segments: List<uniffi.whoop_ffi.SleepSegment>,
+    ): uniffi.whoop_ffi.HrvNightlyChecked {
+        val first = RustScores.nightlyHrvChecked(start, end, rr, segments)
+        if (!first.duplicatedBeats) return first
+        val unique = rr.filter { it.seq == 0 }.distinctBy { Triple(it.ts, it.rrMs, it.ord) }
+        val second = RustScores.nightlyHrvChecked(start, end, unique, segments)
+        if (!second.duplicatedBeats) return second
+        val value = RustScores.nightlyHrv(start, end, unique, segments)
+        return uniffi.whoop_ffi.HrvNightlyChecked(value, value == null, second.coverage)
+    }
+
     /**
      * Motion ticks (`step_motion_counter@57`) → calibrated steps. The one divisor the daily total, a
      * workout window and the Steps trace all apply: ticks ÷ [ticksPerStep], floored at 0.5 so a bad
@@ -264,7 +278,7 @@ object AnalyticsEngine {
                     start = seg.start, end = seg.end, stage = SleepStageTotals.ffiStage(seg.stage),
                 )
             }
-            RustScores.nightlyHrvChecked(s.start, s.end, rr, ffiSegments)
+            nightlyHrvDeduped(s.start, s.end, rr, ffiSegments)
         }
         val avgHRVDaily: Double? = run {
             val deepVals = nightlyHrvBySession.mapNotNull { it.value }
