@@ -17,7 +17,6 @@ import uniffi.whoop_ffi.WorkoutGravitySample
 import uniffi.whoop_ffi.DebtNightInput
 import uniffi.whoop_ffi.DriverBaselineInfo
 import uniffi.whoop_ffi.DriverRow
-import uniffi.whoop_ffi.ConfirmedBout
 import uniffi.whoop_ffi.CorrelationStrength
 import uniffi.whoop_ffi.DayCaloriesInfo
 import uniffi.whoop_ffi.DebtSeverity
@@ -432,7 +431,7 @@ internal object RustScores {
     // ── Calories (whole-day HR estimate) ─────────────────────────────────────
 
     /** APPROXIMATE whole-day energy (kcal) from the day's HR, split into its resting and active halves.
-     *  Applies the profile / hrmax / resting fallbacks, then delegates the Keytel active +
+     *  Billed by [PersonalCalories] (a curve fitted to the wearer's own history), not the Keytel active +
      *  Harris-Benedict BMR model to whoop-rs.
      *
      *  [bouts] are the spans the workout detector confirmed; a second inside one is billed on the bout's
@@ -445,17 +444,10 @@ internal object RustScores {
         profile: UserProfile,
         hrmax: Double?,
         restingHR: Double?,
-    ): DayCaloriesInfo =
-        uniffi.whoop_ffi.caloriesEstimateDay(
-            hrTicks(hr),
-            bouts.map { ConfirmedBout(it.start, it.end) },
-            if (profile.weightKg > 0) profile.weightKg else 70.0,
-            if (profile.heightCm > 0) profile.heightCm else 170.0,
-            if (profile.age > 0) profile.age else 30.0,
-            profile.sex,
-            hrmax,
-            restingHR ?: 60.0,
-        )
+    ): DayCaloriesInfo {
+        val r = PersonalCalories.bill(hr.map { it.ts to it.bpm }, restingHR, profile.weightKg)
+        return DayCaloriesInfo(r.totalKcal, r.restingKcal, r.activeKcal)
+    }
 
     // ── Rest (sleep performance composite) ───────────────────────────────────
 
@@ -674,10 +666,16 @@ internal object RustScores {
                 avgHRRPct = w.avgHrrPct,
                 hrmax = w.hrmax,
                 hrmaxSource = w.hrmaxSource,
-                caloriesKcal = w.caloriesKcal,
-                caloriesKJ = w.caloriesKj,
+                caloriesKcal = boutKcal(hr, w.start, w.end, restingHR, profile),
+                caloriesKJ = boutKcal(hr, w.start, w.end, restingHR, profile)?.times(4.184),
             )
         }
+
+    private fun boutKcal(hr: List<HrSample>, start: Long, end: Long, restingHR: Double?, profile: UserProfile?): Double? {
+        val inside = hr.filter { it.ts in start..end }.map { it.ts to it.bpm }
+        if (inside.isEmpty()) return null
+        return PersonalCalories.bill(inside, restingHR, profile?.weightKg ?: 0.0).totalKcal
+    }
 
     /** Bout energy `(kcal, kJ)`. Profile gaps fall back to the neutral 70 kg / 170 cm / 30 y figures. */
     fun caloriesBout(
@@ -686,16 +684,8 @@ internal object RustScores {
         hrmax: Double?,
         restingHR: Double?,
     ): Pair<Double, Double> {
-        val out = uniffi.whoop_ffi.caloriesEstimateBout(
-            hrTicks(hr),
-            if (profile.weightKg > 0) profile.weightKg else 70.0,
-            if (profile.heightCm > 0) profile.heightCm else 170.0,
-            if (profile.age > 0) profile.age else 30.0,
-            profile.sex,
-            hrmax ?: 190.0,
-            restingHR ?: 60.0,
-        )
-        return out[0] to out[1]
+        val kcal = PersonalCalories.bill(hr.map { it.ts to it.bpm }, restingHR, profile.weightKg).totalKcal
+        return kcal to kcal * 4.184
     }
 
     /** Trailing rolling mean of the motion intensities over `windowS` seconds. */
