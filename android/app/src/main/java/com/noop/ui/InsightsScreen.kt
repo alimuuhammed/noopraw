@@ -1050,7 +1050,7 @@ private fun ActiveExperimentCard(
                 )
                 Spacer(Modifier.height(Metrics.space4))
                 Text(
-                    "Started ${snapshot.startDay} · testing ${snapshot.outcomeDisplay(outcome.outcomeName).lowercase(Locale.US)}",
+                    "Started ${snapshot.startDay} · testing ${outcomeDisplay(snapshot.outcome.outcomeName).lowercase(Locale.US)}",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
