@@ -324,6 +324,7 @@ fun WhoopHomeScreen(
                     enabledMetrics = enabledMetrics,
                     metricsExpanded = metricsExpanded,
                     onToggleMetrics = { metricsExpanded = !metricsExpanded },
+                    onOpenMetric = onOpenMetric,
                 )
             }
             item {

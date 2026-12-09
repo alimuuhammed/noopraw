@@ -1,6 +1,7 @@
 package com.noop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +79,7 @@ internal fun MetricGrid(
     // grid fully expanded for any caller that doesn't opt into the cap.
     metricsExpanded: Boolean = true,
     onToggleMetrics: () -> Unit = {},
+    onOpenMetric: ((String) -> Unit)? = null,
 ) {
     // A 3-column grid of compact tiles: one descriptor per KeyMetric carrying the tile's label, value,
     // unit, tint and fill fraction. The editor, the enabled order and the collapse expander read the same
@@ -115,6 +117,7 @@ internal fun MetricGrid(
             val v = d?.avgHrv ?: carriedDay?.avgHrv
             KeyTileData(
                 label = "HRV",
+                key = "hrv",
                 value = v?.let { "${it.roundToInt()}" } ?: NO_DATA,
                 unit = if (v != null) "ms" else "",
                 tint = Palette.metricCyan,
@@ -125,6 +128,7 @@ internal fun MetricGrid(
             val v = d?.restingHr ?: carriedDay?.restingHr
             KeyTileData(
                 label = "Rest HR",
+                key = "rhr",
                 value = v?.toString() ?: NO_DATA,
                 unit = if (v != null) "bpm" else "",
                 tint = Palette.metricRose,
@@ -135,6 +139,7 @@ internal fun MetricGrid(
             val v = d?.spo2Pct ?: carriedDay?.spo2Pct ?: spo2CarryDay?.spo2Pct
             KeyTileData(
                 label = "SpO₂",
+                key = "spo2",
                 value = v?.let { String.format(Locale.US, "%.0f", it) } ?: NO_DATA,
                 unit = if (v != null) "%" else "",
                 tint = Palette.metricCyan,
@@ -149,6 +154,7 @@ internal fun MetricGrid(
                 // metric as RESP in its five-up row; the grid is the same width problem, so it takes
                 // the same short form rather than a truncation.
                 label = "Resp",
+                key = "resp",
                 spokenLabel = "Respiratory",
                 value = v?.let { String.format(Locale.US, "%.1f", it) } ?: NO_DATA,
                 unit = if (v != null) "rpm" else "",
@@ -162,6 +168,7 @@ internal fun MetricGrid(
             val steps = realSteps ?: estimatedStepsForDay
             KeyTileData(
                 label = "Steps",
+                key = "steps_est",
                 value = steps?.let { intString(it.toDouble()) } ?: NO_DATA,
                 unit = "",
                 tint = Palette.metricCyan,
@@ -180,6 +187,7 @@ internal fun MetricGrid(
         },
         KeyMetric.CALORIES to KeyTileData(
             label = "Calories",
+            key = "active_kcal",
             value = d?.activeKcalEst?.let { intString(it) } ?: NO_DATA,
             unit = if (d?.activeKcalEst != null) "kcal" else "",
             tint = Palette.metricAmber,
@@ -199,7 +207,7 @@ internal fun MetricGrid(
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.space8)) {
         tiles.chunked(3).forEach { rowTiles ->
             Row(horizontalArrangement = Arrangement.spacedBy(Metrics.space8)) {
-                rowTiles.forEach { tile -> KeyTile(tile, modifier = Modifier.weight(1f)) }
+                rowTiles.forEach { tile -> KeyTile(tile, modifier = Modifier.weight(1f), onOpenMetric = onOpenMetric) }
                 repeat(3 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -238,6 +246,7 @@ private data class KeyTileData(
     val tint: Color,
     val frac: Double?,
     val spokenLabel: String? = null,
+    val key: String? = null,
 )
 
 /** Corner radius of a key-metric tile, tighter than a full card so three sit in a row without crowding. */
@@ -248,11 +257,13 @@ private val KEY_TILE_RADIUS = 16.dp
  * [KeyTileData.tint] to [KeyTileData.frac]. A No-Data value dims and the bar reads empty.
  */
 @Composable
-private fun KeyTile(data: KeyTileData, modifier: Modifier = Modifier) {
+private fun KeyTile(data: KeyTileData, modifier: Modifier = Modifier, onOpenMetric: ((String) -> Unit)? = null) {
     val hasValue = data.value != NO_DATA
+    val open = if (data.key != null && onOpenMetric != null) Modifier.clickable { onOpenMetric(data.key) } else Modifier
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(KEY_TILE_RADIUS))
+            .then(open)
             .frostedCardSurface(cornerRadius = KEY_TILE_RADIUS)
             .padding(horizontal = Metrics.space12, vertical = Metrics.space10)
             .semantics {
