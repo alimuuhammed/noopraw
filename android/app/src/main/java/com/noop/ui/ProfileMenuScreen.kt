@@ -361,7 +361,7 @@ fun ProfileMenuScreen(vm: AppViewModel) {
         ProfileSection(
             icon = Icons.Filled.Straighten,
             title = "Units",
-            blurb = "Choose how distances, weights, heights, temperatures and Effort are shown. Your data is always stored the same way. This only changes the display.",
+            blurb = "Choose how distances, weights, heights, temperatures and Strain are shown. Your data is always stored the same way. This only changes the display.",
         ) {
             Column {
                 FormRow(label = "Measurement system") {
@@ -398,7 +398,7 @@ fun ProfileMenuScreen(vm: AppViewModel) {
                 RowDivider()
                 // Effort scale — NOOP's native 0–100 Effort or WHOOP's 0–21 Day Strain axis.
                 // Display-only; the stored value never changes, so a flip just re-labels every read-out.
-                FormRow(label = "Effort scale") {
+                FormRow(label = "Strain scale") {
                     SegmentedPillControl(
                         items = listOf(EffortScale.HUNDRED, EffortScale.WHOOP),
                         selection = effortScale,

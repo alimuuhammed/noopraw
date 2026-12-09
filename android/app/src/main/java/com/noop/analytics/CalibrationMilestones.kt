@@ -36,7 +36,7 @@ object CalibrationMilestones {
             id = "firstRecovery",
             title = "First Recovery",
             nights = Baselines.minNightsSeed, // 4 — noop seeds its baseline here
-            unlocks = "Charge, Effort and Rest become personal to you.",
+            unlocks = "Recovery, Strain and Sleep become personal to you.",
         ),
         Milestone(
             id = "sleepBaseline",

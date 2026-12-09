@@ -77,7 +77,7 @@ internal fun ChargeBreakdownSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "What shaped your Charge",
+                    "What shaped your Recovery",
                     style = NoopType.headline,
                     color = Palette.textPrimary,
                     modifier = Modifier.weight(1f),
@@ -129,7 +129,7 @@ internal fun RecoveryDriversSection(
     if (drivers.isEmpty()) return
 
     val tier = remember(days, readDay) { chargeConfidenceTier(days, readDay) }
-    val overline = carriedDay?.let { "Charge · ${carriedCaption(it.day)}" } ?: "Charge"
+    val overline = carriedDay?.let { "Recovery · ${carriedCaption(it.day)}" } ?: "Recovery"
 
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         // Header row: section title + the SURFACED confidence pill (dot + tier tag) on the right.
@@ -143,7 +143,7 @@ internal fun RecoveryDriversSection(
             Column(verticalArrangement = Arrangement.spacedBy(Metrics.space16)) {
                 drivers.forEach { DriverRow(it) }
                 Text(
-                    "Each line is how many points that signal moved Charge versus sitting at your " +
+                    "Each line is how many points that signal moved Recovery versus sitting at your " +
                         "on-device baseline. Approximate, not medical advice.",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
@@ -238,7 +238,7 @@ internal fun RecoveryContributorsSection(day: DailyMetric?, carriedDay: DailyMet
     if (hrv == null && rhr == null && sleepMin == null && resp == null) return
 
     val overline = carriedDay?.let { "Recovery · ${carriedCaption(it.day)}" } ?: "Recovery"
-    SectionHeader("Contributors", overline = overline, trailing = "What drove Charge")
+    SectionHeader("Contributors", overline = overline, trailing = "What drove Recovery")
     NoopCard {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.space16)) {
             // HRV, higher is better; map a typical 20–120 ms span. Teal (its biometric hue; iOS metricCyan).

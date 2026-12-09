@@ -609,23 +609,23 @@ fun SettingsScreen(
         // foldHistory drops every night before that epoch and re-seeds. Mirrors the iOS/Mac button.
         NoopSettingsSection(
             icon = Icons.Filled.Favorite,
-            title = "Charge",
-            blurb = "Charge is NOOP's daily readiness score, learned from your own HRV, resting heart rate and more over time. Your history stays.",
+            title = "Recovery",
+            blurb = "Recovery is NOOP's daily readiness score, learned from your own HRV, resting heart rate and more over time. Your history stays.",
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(Metrics.space10)) {
                 // The button below names the action, so a sub-heading above it only spells the same
                 // words a second time. What the reader needs here is what the action DOES.
                 Text(
-                    "Restarts the roughly 4-night build-up for Charge and your HRV baseline from tonight. Use it if a bad first week set your baseline off. Your history stays.",
+                    "Restarts the roughly 4-night build-up for Recovery and your HRV baseline from tonight. Use it if a bad first week set your baseline off. Your history stays.",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
                 NoopButton(
-                    text = "Recalibrate Charge baseline",
+                    text = "Recalibrate Recovery baseline",
                     leadingIcon = Icons.Filled.Autorenew,
                     kind = NoopButtonKind.Secondary,
                     fullWidth = true,
-                    modifier = Modifier.semantics { contentDescription = "Recalibrate Charge baseline" },
+                    modifier = Modifier.semantics { contentDescription = "Recalibrate Recovery baseline" },
                     onClick = { showRecalibrateConfirm = true },
                 )
             }
@@ -831,8 +831,8 @@ fun SettingsScreen(
 
         if (showRecalibrateConfirm) {
             NoopConfirmDialog(
-                title = "Recalibrate your Charge baseline?",
-                text = "This restarts the roughly 4-night build-up for Charge and your HRV baseline. Your history stays. Use it if a bad first week, like wearing it while sick, set your baseline off.",
+                title = "Recalibrate your Recovery baseline?",
+                text = "This restarts the roughly 4-night build-up for Recovery and your HRV baseline. Your history stays. Use it if a bad first week, like wearing it while sick, set your baseline off.",
                 confirmLabel = "Recalibrate",
                 onConfirm = {
                     val nowSeconds = System.currentTimeMillis() / 1000L
@@ -843,7 +843,7 @@ fun SettingsScreen(
                     vm.syncNow()
                     Toast.makeText(
                         context,
-                        "Charge baseline reset. NOOP will re-learn it from tonight. Your history stays, and it takes a few nights to settle.",
+                        "Recovery baseline reset. NOOP will re-learn it from tonight. Your history stays, and it takes a few nights to settle.",
                         Toast.LENGTH_LONG,
                     ).show()
                 },

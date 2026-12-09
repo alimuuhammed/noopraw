@@ -99,7 +99,7 @@ private enum class Outcome(
     val format: (Double) -> String,
 ) {
     Recovery(
-        label = "Charge", outcomeName = "Charge", higherIsBetter = true, domain = DomainTheme.Charge,
+        label = "Recovery", outcomeName = "Charge", higherIsBetter = true, domain = DomainTheme.Charge,
         pick = { it.recovery }, format = { "${it.roundToInt()}%" },
     ),
     Hrv(
@@ -107,7 +107,7 @@ private enum class Outcome(
         pick = { it.avgHrv }, format = { "${it.roundToInt()} ms" },
     ),
     Sleep(
-        label = "Rest", outcomeName = "Rest", higherIsBetter = true, domain = DomainTheme.Rest,
+        label = "Sleep", outcomeName = "Rest", higherIsBetter = true, domain = DomainTheme.Rest,
         // Efficiency is stored as a 0..1 fraction; lift it to the 0..100 scale the other outcomes
         // use, so the label, the deltas and Cohen's d are all on one scale.
         pick = { row -> row.efficiency?.let { if (it <= 1.0) it * 100.0 else it } },
@@ -555,7 +555,7 @@ private fun WhatMovesYouLink(onOpen: () -> Unit) {
                 // glyph (mirrors the iOS "WHAT MOVES YOU ›" overline). The descriptive line sits beneath.
                 Overline("What moves you ›", color = Palette.textPrimary)
                 Text(
-                    "Ranked, lag-aware: which of your habits actually move your Charge, plus your " +
+                    "Ranked, lag-aware: which of your habits actually move your Recovery, plus your " +
                         "personal alcohol/caffeine dose-response.",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
@@ -679,12 +679,12 @@ private fun ActivityCostCard(cost: com.noop.analytics.ActivityCost) {
                     modifier = Modifier.weight(1f),
                     label = "Next morning",
                     value = "${cost.meanNextMorning.roundToInt()}",
-                    caption = "Charge · $pointsLabel pts",
+                    caption = "Recovery · $pointsLabel pts",
                     accent = accent,
                 )
                 StatTile(
                     modifier = Modifier.weight(1f),
-                    label = "Rest baseline",
+                    label = "Sleep baseline",
                     value = "${cost.baselineMean.roundToInt()}",
                     caption = "untouched days",
                     accent = Palette.textPrimary,
@@ -723,7 +723,7 @@ private fun BehaviourSection(
         // sliver a shared row leaves it.
         SectionHeader(
             "Behaviour Effects",
-            overline = "What moves your ${outcome.outcomeName.lowercase(Locale.US)}",
+            overline = "What moves your ${outcomeDisplay(outcome.outcomeName).lowercase(Locale.US)}",
         )
         SegmentedPillControl(
             items = Outcome.entries.toList(),
@@ -736,7 +736,7 @@ private fun BehaviourSection(
             NoopCard {
                 Text(
                     "Not enough overlap between your journal answers and " +
-                        "${outcome.outcomeName.lowercase(Locale.US)} to measure an effect yet. " +
+                        "${outcomeDisplay(outcome.outcomeName).lowercase(Locale.US)} to measure an effect yet. " +
                         "Keep logging. Effects need days both with and without each behaviour.",
                     style = NoopType.subhead,
                     color = Palette.textTertiary,
@@ -1050,7 +1050,7 @@ private fun ActiveExperimentCard(
                 )
                 Spacer(Modifier.height(Metrics.space4))
                 Text(
-                    "Started ${snapshot.startDay} · testing ${snapshot.outcome.outcomeName.lowercase(Locale.US)}",
+                    "Started ${snapshot.startDay} · testing ${snapshot.outcomeDisplay(outcome.outcomeName).lowercase(Locale.US)}",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
@@ -1618,7 +1618,7 @@ private fun computeRelationships(model: InsightModel): List<Relationship> {
     pearsonAligned(series(Outcome.Hrv), series(Outcome.Recovery))?.let { (r, n) ->
         out.add(
             Relationship(
-                "hrv-rec", "HRV ↔ Charge",
+                "hrv-rec", "HRV ↔ Recovery",
                 "Heart-rate variability as the engine behind your charge score.", r, n,
             ),
         )
@@ -1626,7 +1626,7 @@ private fun computeRelationships(model: InsightModel): List<Relationship> {
     pearsonAligned(series(Outcome.Sleep), series(Outcome.Recovery))?.let { (r, n) ->
         out.add(
             Relationship(
-                "sleep-rec", "Rest ↔ Charge",
+                "sleep-rec", "Sleep ↔ Recovery",
                 "How closely a good night tracks next-morning charge.", r, n,
             ),
         )
@@ -1634,7 +1634,7 @@ private fun computeRelationships(model: InsightModel): List<Relationship> {
     pearsonAligned(series(Outcome.Rhr), series(Outcome.Recovery))?.let { (r, n) ->
         out.add(
             Relationship(
-                "rhr-rec", "Resting HR ↔ Charge",
+                "rhr-rec", "Resting HR ↔ Recovery",
                 "A lower resting heart rate usually means a higher charge.", r, n,
             ),
         )
@@ -1642,7 +1642,7 @@ private fun computeRelationships(model: InsightModel): List<Relationship> {
     pearsonLagged(series(Outcome.Recovery), lagDays = 1)?.let { (r, n) ->
         out.add(
             Relationship(
-                "rec-lag", "Charge → Next-day charge",
+                "rec-lag", "Recovery → Next-day charge",
                 "How much one day's charge carries into the next.", r, n,
             ),
         )
@@ -1703,7 +1703,7 @@ private fun effectSentence(e: BehaviorEffect, outcome: Outcome): String {
         e.delta < 0 -> "lower"
         else -> "no different"
     }
-    val name = outcome.outcomeName.lowercase(Locale.US)
+    val name = outcomeDisplay(outcome.outcomeName).lowercase(Locale.US)
     // The behaviour is a journal QUESTION ("Any alcohol?"), so it is quoted verbatim rather than
     // folded into the sentence, where its own question mark lands mid-clause.
     val logged = "‘${e.behavior}’"

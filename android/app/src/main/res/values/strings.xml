@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NOOP</string>
-    <string name="widget_description">Today\'s Rest, Charge and Effort, with live heart rate and strap battery at a glance.</string>
+    <string name="widget_description">Today\'s Sleep, Recovery and Strain, with live heart rate and strap battery at a glance.</string>
     <string name="widget_compact_name">NOOP Compact</string>
-    <string name="widget_compact_description">Compact Rest, Charge and Effort widget, with live heart rate and strap battery.</string>
+    <string name="widget_compact_description">Compact Sleep, Recovery and Strain widget, with live heart rate and strap battery.</string>
     <string name="widget_error">NOOP widget couldn\'t draw — it will recover on the next update.</string>
 
     <!-- Navigation: bottom-bar tabs, the More page rows, and the top-bar screen titles. These are the
@@ -73,9 +73,9 @@
          so both platforms read the same (see Tools/translate-de.py for precedent: Avg/Peak/Low/Reset/
          Δ vs prev/etc.). -->
     <string name="trends_subtitle">The thread of you over time.</string>
-    <string name="trends_charge">Charge</string>
-    <string name="trends_effort">Effort</string>
-    <string name="trends_rest">Rest</string>
+    <string name="trends_charge">Recovery</string>
+    <string name="trends_effort">Strain</string>
+    <string name="trends_rest">Sleep</string>
     <string name="trends_hrv_full">Heart rate variability</string>
     <string name="trends_resting_hr_full">Resting heart rate</string>
     <string name="trends_no_readings_this_week">No readings this week</string>
@@ -87,7 +87,7 @@
     <string name="trends_next_week">Next week</string>
     <string name="trends_daily_signals">Daily signals</string>
     <string name="trends_week_in_review">Week in review</string>
-    <string name="trends_charge_effort_rest">Charge · Effort · Rest</string>
+    <string name="trends_charge_effort_rest">Recovery · Strain · Sleep</string>
     <string name="trends_calendar">Calendar</string>
     <string name="trends_avg">Avg</string>
     <string name="trends_peak">Peak</string>
@@ -96,7 +96,7 @@
     <string name="trends_mean">Mean</string>
     <string name="trends_min">Min</string>
     <string name="trends_max">Max</string>
-    <string name="trends_calendar_footnote">Each bar is one day\'s Charge score, low to high. The 53-week calendar heat-grid is part of the desktop app.</string>
+    <string name="trends_calendar_footnote">Each bar is one day\'s Recovery score, low to high. The 53-week calendar heat-grid is part of the desktop app.</string>
     <string name="trends_not_enough_data">Not enough data for this window.</string>
     <string name="trends_empty_title">Trends need history to draw</string>
     <string name="trends_empty_body">Trends need history to draw. Import your WHOOP export in Data Sources to see weeks, months and years instantly.</string>

@@ -147,7 +147,7 @@ private fun MoversSection(
         // Header then the outcome selector on its own row below it — on a ~360dp phone the pill
         // control can't share a row with the weighted header without compressing (matches macOS).
         SectionHeader(
-            "What moves your ${outcome.outcomeName.lowercase(Locale.US)}",
+            "What moves your ${outcomeDisplay(outcome.outcomeName).lowercase(Locale.US)}",
             overline = "Ranked · your data",
         )
         SegmentedPillControl(
@@ -161,7 +161,7 @@ private fun MoversSection(
             NoopCard {
                 Text(
                     "Not enough overlap between your journal answers and " +
-                        "${outcome.outcomeName.lowercase(Locale.US)} yet. Keep logging. Each behaviour " +
+                        "${outcomeDisplay(outcome.outcomeName).lowercase(Locale.US)} yet. Keep logging. Each behaviour " +
                         "needs days both with and without it before NOOP can read its effect.",
                     style = NoopType.subhead,
                     color = Palette.textTertiary,
@@ -323,7 +323,7 @@ private fun DoseResponseCard(card: DoseCardData) {
                 )
             } else if (r.contradictsPrior) {
                 HonestyBanner(
-                    "In your data so far, this doesn’t move your ${card.outcomeName} the way it typically does.",
+                    "In your data so far, this doesn’t move your ${outcomeDisplay(card.outcomeName)} the way it typically does.",
                     accent = Palette.statusPositive,
                 )
             }
@@ -383,7 +383,7 @@ private fun DamageForecast(
             )
             StatTile(
                 modifier = Modifier.weight(1f),
-                label = "Tomorrow’s ${card.outcomeName}",
+                label = "Tomorrow’s ${outcomeDisplay(card.outcomeName)}",
                 value = projected?.let { "${it.roundToInt()}${card.outcomeSuffix}" } ?: "—",
                 caption = if (projected != null) "projected · $stepLabel" else "needs a recent day",
                 accent = domain.color,
@@ -481,6 +481,14 @@ private fun DoseCurveChart(points: List<DoseCurvePoint>, accent: Color, modifier
 
 // MARK: - Outcome
 
+/** Engine outcome keys stay "Charge"/"Rest"; show the Whoop-style names. */
+internal fun outcomeDisplay(name: String): String = when (name) {
+    "Charge" -> "Recovery"
+    "Rest" -> "Sleep"
+    "Effort" -> "Strain"
+    else -> name
+}
+
 internal enum class InsightsOutcome(
     val label: String,
     val outcomeName: String,
@@ -490,11 +498,11 @@ internal enum class InsightsOutcome(
     val pick: (DailyMetric) -> Double?,
     val format: (Double) -> String,
 ) {
-    Recovery("Charge", "Charge", "recovery", true, DomainTheme.Charge, { it.recovery }, { "${it.roundToInt()}%" }),
+    Recovery("Recovery", "Charge", "recovery", true, DomainTheme.Charge, { it.recovery }, { "${it.roundToInt()}%" }),
     Hrv("HRV", "HRV", "hrv", true, DomainTheme.Rest, { it.avgHrv }, { "${it.roundToInt()} ms" }),
     // Efficiency is stored as a 0..1 fraction; lift it to the 0..100 scale the other outcomes use.
     Sleep(
-        "Rest", "Rest", "sleep_performance", true, DomainTheme.Rest,
+        "Sleep", "Rest", "sleep_performance", true, DomainTheme.Rest,
         { row -> row.efficiency?.let { if (it <= 1.0) it * 100.0 else it } }, { "${it.roundToInt()}%" },
     ),
     Rhr("RHR", "Resting HR", "rhr", false, DomainTheme.Stress, { it.restingHr?.toDouble() }, { "${it.roundToInt()} bpm" }),
@@ -634,7 +642,7 @@ internal class InsightsHubViewModel {
 
 private fun forecastSentence(card: DoseCardData, previewDose: Int, delta: Double, stepLabel: String): String {
     if (previewDose <= 1) {
-        return "No extra tonight. Your ${card.outcomeName.lowercase(Locale.US)} forecast stays where it is."
+        return "No extra tonight. Your ${outcomeDisplay(card.outcomeName).lowercase(Locale.US)} forecast stays where it is."
     }
     val mag = abs(delta).roundToInt()
     val dir = if (delta <= 0) "lower" else "higher"
@@ -644,12 +652,12 @@ private fun forecastSentence(card: DoseCardData, previewDose: Int, delta: Double
         "based on ${card.response.nUser} of your ${card.unitLabel.lowercase(Locale.US)} days"
     }
     return "A $stepLabel tonight tends to line up with about $mag${card.outcomeSuffix} $dir on " +
-        "tomorrow’s ${card.outcomeName.lowercase(Locale.US)} for you, $basis."
+        "tomorrow’s ${outcomeDisplay(card.outcomeName).lowercase(Locale.US)} for you, $basis."
 }
 
 private fun curveDescription(card: DoseCardData, r: DoseResponse): String =
     "Dose-response curve. Each extra ${card.unitNoun} lines up with about " +
-        "${signed(r.perUnit, card.outcomeSuffix)} on ${card.outcomeName}, " +
+        "${signed(r.perUnit, card.outcomeSuffix)} on ${outcomeDisplay(card.outcomeName)}, " +
         if (r.priorDominated) "typical patterns." else "your own data."
 
 private fun signed(v: Double, suffix: String): String {

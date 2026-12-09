@@ -134,7 +134,7 @@ private fun RecoveryHeroBlock(
             modifier = Modifier.fillMaxWidth(),
             category = "Readiness",
             status = word,
-            detail = verdict ?: "What today's Charge asks of you.",
+            detail = verdict ?: "What today's Recovery asks of you.",
             statusColor = Palette.recoveryColor(score),
             tint = null,
         )

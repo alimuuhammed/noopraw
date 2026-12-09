@@ -52,7 +52,7 @@ internal fun StrainHero(
         verticalArrangement = Arrangement.spacedBy(Metrics.space12),
     ) {
         if (strain == null) {
-            InsetChartPlaceholder(message = "No Effort scored yet today.")
+            InsetChartPlaceholder(message = "No Strain scored yet today.")
         } else {
             StrainGauge(
                 strain = UnitFormatter.effortValue(strain, effortScale),
@@ -114,7 +114,7 @@ internal fun StrainTrendCard(
 ) {
     StrainWeekCard(title = "Strain", modifier = modifier, onOpen = onOpen) {
         if (week.strain.all { it == null }) {
-            InsetChartPlaceholder(message = "No Effort scored this week yet.")
+            InsetChartPlaceholder(message = "No Strain scored this week yet.")
         } else {
             BandedWeekBarChart(
                 values = week.strain,

@@ -667,8 +667,8 @@ private fun OverviewHRChart(
         buildList {
             add("24-hour heart rate")
             if (sleep != null) add("sleep band ${hrHoursMinutes((sleep.effectiveEndTs - sleep.effectiveStartTs).toInt())}")
-            if (recovery != null) add("${recovery.roundToInt()} percent Charge at wake")
-            if (strain != null) add("${UnitFormatter.effortDisplay(strain, effortScale)} Effort now")
+            if (recovery != null) add("${recovery.roundToInt()} percent Recovery at wake")
+            if (strain != null) add("${UnitFormatter.effortDisplay(strain, effortScale)} Strain now")
             if (workouts.isNotEmpty()) add("${workouts.size} workout${if (workouts.size == 1) "" else "s"} marked")
         }.joinToString(", ")
     }
@@ -803,7 +803,7 @@ private fun OverviewHRChart(
                             HrMarker(
                                 key = "charge",
                                 anchorX = chargeX,
-                                text = "${recovery.roundToInt()}% Charge",
+                                text = "${recovery.roundToInt()}% Recovery",
                                 color = Palette.recoveryColor(recovery),
                             ),
                         )
@@ -814,7 +814,7 @@ private fun OverviewHRChart(
                                 key = "effort",
                                 anchorX = effortX,
                                 alignEnd = true,
-                                text = "${UnitFormatter.effortDisplay(strain, effortScale)} Effort",
+                                text = "${UnitFormatter.effortDisplay(strain, effortScale)} Strain",
                                 color = Palette.effortTint(strain / StrainScorer.maxStrain),
                             ),
                         )

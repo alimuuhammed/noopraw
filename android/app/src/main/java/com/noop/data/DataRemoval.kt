@@ -31,7 +31,7 @@ enum class DataCategory(val label: String, val detail: String) {
     ),
     SCORES(
         "Daily scores and trends",
-        "Charge, Effort, Rest and every stored daily figure. Removing these keeps the raw samples they were computed from.",
+        "Recovery, Strain, Sleep and every stored daily figure. Removing these keeps the raw samples they were computed from.",
     ),
     DEVICE(
         "Device events and battery",
