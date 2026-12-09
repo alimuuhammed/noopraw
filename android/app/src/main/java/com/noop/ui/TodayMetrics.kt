@@ -191,7 +191,7 @@ internal fun MetricGrid(
             value = d?.activeKcalEst?.let { intString(it) } ?: NO_DATA,
             unit = if (d?.activeKcalEst != null) "kcal" else "",
             tint = Palette.metricAmber,
-            frac = d?.activeKcalEst?.let { (it / 800.0).coerceIn(0.0, 1.0) },
+            frac = d?.activeKcalEst?.let { (it / 3500.0).coerceIn(0.0, 1.0) },
         ),
     )
 

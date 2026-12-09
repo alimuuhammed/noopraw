@@ -498,7 +498,7 @@ object AnalyticsEngine {
                 profile = profile,
                 hrmax = effMaxHR,
                 restingHR = restingHRDaily?.toDouble(),
-            ).activeKcal
+            ).totalKcal // whole-day energy burned, like WHOOP's daily calories
         }
 
         // ── Time in the heart-rate zone bands ─────────────────────────────────
