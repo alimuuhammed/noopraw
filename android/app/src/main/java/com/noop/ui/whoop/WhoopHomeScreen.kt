@@ -2,6 +2,8 @@ package com.noop.ui.whoop
 
 import com.noop.analytics.SleepBreathing
 import com.noop.ui.HomeBreathingCard
+import com.noop.ui.ManualWorkoutDialog
+import com.noop.ui.StartWorkoutSheet
 import com.noop.ui.loadBreathing
 import com.noop.ui.loadSleeps
 import com.noop.ui.localDayString
@@ -128,6 +130,25 @@ fun WhoopHomeScreen(
     }
 
     val state = rememberWhoopHomeState(viewModel, dayOffset)
+    // Home's own doors into the workout flows: the live start sheet and the manual add dialog.
+    var showStartActivity by remember { mutableStateOf(false) }
+    var showAddActivity by remember { mutableStateOf(false) }
+    if (showStartActivity) {
+        StartWorkoutSheet(vm = viewModel, onDismiss = {
+            showStartActivity = false
+            if (viewModel.activeWorkout.value != null) onOpenWorkouts()
+        })
+    }
+    if (showAddActivity) {
+        ManualWorkoutDialog(
+            editing = null,
+            onDismiss = { showAddActivity = false },
+            onSave = { row, replacing ->
+                viewModel.saveManualWorkout(row, replacing)
+                showAddActivity = false
+            },
+        )
+    }
     // The shown day's night breathing read (5/MG SpO2 dips), for the summary card under the monitors.
     var homeBreathing by remember { mutableStateOf<SleepBreathing.Night?>(null) }
     LaunchedEffect(state.dayKey, state.days) {
@@ -265,7 +286,14 @@ fun WhoopHomeScreen(
                     onOpenAlarm = onOpenAlarm,
                 )
             }
-            item { WhoopActivitiesCard(state.activities, onOpenWorkouts) }
+            item {
+                WhoopActivitiesCard(
+                    activities = state.activities,
+                    onOpenWorkouts = onOpenWorkouts,
+                    onStartActivity = if (state.isToday) ({ showStartActivity = true }) else null,
+                    onAddActivity = { showAddActivity = true },
+                )
+            }
             // The opt-in "looks like a workout?" suggestion; it renders nothing when the toggle is off
             // or there is nothing to suggest.
             if (state.isToday) {

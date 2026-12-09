@@ -1,6 +1,6 @@
 # Personal build: every push to an ali/* branch builds the full release APK (signed with the committed
 # fork-debug.keystore, so it installs over an existing NOOP and keeps its data) and attaches it to a
-# prerelease named after the run.
+# release v10.0.<run> that the in-app "Check for updates" finds.
 name: Ali APK build
 
 on:
@@ -28,15 +28,20 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Stamp version
+        run: |
+          N=${{ github.run_number }}
+          sed -i -E "s/versionCode = [0-9]+/versionCode = $((300 + N))/; s/versionName = \"[^\"]+\"/versionName = \"10.0.${N}-ali\"/" app/build.gradle.kts
+          grep -E "versionCode|versionName" app/build.gradle.kts | head -2
       - name: Build release APK
         run: ./gradlew assembleFullRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="ali-build-${{ github.run_number }}"
+          TAG="v10.0.${{ github.run_number }}"
           cp app/build/outputs/apk/full/release/*.apk "NOOP-ali-${{ github.run_number }}.apk"
           gh release create "$TAG" "NOOP-ali-${{ github.run_number }}.apk" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "NOOP Ali build ${{ github.run_number }}" \
-            --notes "Sleep breathing card, night oxygen on Home, Sleep/Recovery/Strain rings, slate theme."
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "NOOP Ali 10.0.${{ github.run_number }}" \
+            --notes "$(git log -1 --format=%s)"

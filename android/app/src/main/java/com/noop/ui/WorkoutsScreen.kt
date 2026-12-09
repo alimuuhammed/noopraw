@@ -1495,12 +1495,18 @@ private fun RowActionsMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     var relabelOpen by remember { mutableStateOf(false) }
+    var strengthOpen by remember { mutableStateOf(false) }
+    if (strengthOpen) StrengthLogDialog(row = row, onDismiss = { strengthOpen = false })
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Filled.MoreVert, contentDescription = "Workout actions",
                 tint = Palette.textTertiary, modifier = Modifier.size(Metrics.iconSmall))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Strength log…", style = NoopType.body, color = Palette.textPrimary) },
+                onClick = { open = false; strengthOpen = true },
+            )
             when (WorkoutEditing.classify(row.source)) {
                 WorkoutSource.DETECTED -> {
                     DropdownMenuItem(
@@ -1568,7 +1574,7 @@ private fun Cell(text: String, modifier: Modifier, color: Color? = null) {
 // dialog to plain numeric fields — the persisted startTs is identical).
 
 @Composable
-private fun ManualWorkoutDialog(
+internal fun ManualWorkoutDialog(
     editing: WorkoutRow?,
     onDismiss: () -> Unit,
     onSave: (row: WorkoutRow, replacing: WorkoutRow?) -> Unit,

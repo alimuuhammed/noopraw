@@ -128,6 +128,8 @@ internal fun WhoopActivitiesCard(
     activities: List<WorkoutRow>,
     onOpenWorkouts: () -> Unit,
     modifier: Modifier = Modifier,
+    onStartActivity: (() -> Unit)? = null,
+    onAddActivity: (() -> Unit)? = null,
 ) {
     NoopCard(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.space10)) {
@@ -148,6 +150,31 @@ internal fun WhoopActivitiesCard(
                         comparison = workoutCaption(row),
                         onClick = onOpenWorkouts,
                     )
+                }
+            }
+            if (onStartActivity != null || onAddActivity != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Metrics.space10),
+                ) {
+                    onStartActivity?.let {
+                        NoopButton(
+                            text = "Start activity",
+                            kind = NoopButtonKind.Primary,
+                            fullWidth = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = it,
+                        )
+                    }
+                    onAddActivity?.let {
+                        NoopButton(
+                            text = "Add activity",
+                            kind = NoopButtonKind.Secondary,
+                            fullWidth = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = it,
+                        )
+                    }
                 }
             }
         }

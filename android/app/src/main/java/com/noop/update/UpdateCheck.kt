@@ -15,7 +15,7 @@ import java.net.URL
  */
 object UpdateCheck {
 
-    private const val ENDPOINT = "https://api.github.com/repos/tanarchytan/noop/releases/latest"
+    private const val ENDPOINT = "https://api.github.com/repos/alimuuhammed/noopraw/releases/latest"
 
     sealed interface Result {
         data class UpToDate(val version: String) : Result
