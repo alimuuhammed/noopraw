@@ -693,6 +693,14 @@ object IntelligenceEngine {
             .appleDaily(WhoopRepository.APPLE_HEALTH_SOURCE, "0000-01-01", "9999-12-31")
             .map { it.day }.toHashSet()
 
+        // Nights whose raw R-R is no longer on the phone (e.g. restored from a backup that pruned it) would
+        // re-score with a null HRV and wipe the recovery that was computed back when the raw existed.
+        // Keep the stored HRV / resting HR for those nights so their recovery survives a rescore.
+        val storedByDay: Map<String, DailyMetric> = if (scoredNights.isEmpty()) emptyMap() else runCatching {
+            val keys = scoredNights.map { it.daily.day }
+            repo.dailyMetrics(computedId, keys.minOrNull()!!, keys.maxOrNull()!!).associateBy { it.day }
+        }.getOrDefault(emptyMap())
+
         for (res in scoredNights) {
             // Scope the edits to this day before folding: a userEdited row belongs to the day its night
             // ends on, so filtering here keeps a single-night edit from overriding every night.
@@ -702,10 +710,11 @@ object IntelligenceEngine {
             val editOnsetByStart: Map<Long, Long> = dayEditedRows.associate { it.startTs to it.effectiveStartTs }
             // Substitute an edited block's (reshaped) stages for its detected twin before the daily
             // sleep aggregate feeds Rest + recovery. No edit touching this night → `daily` is unchanged.
-            val daily = sleepEditedDaily(
+            val dailyFresh = sleepEditedDaily(
                 res.daily, res.sleepSessions, editsByStart, editOnsetByStart,
                 tzOffsetSeconds, habitualMidsleepSec,
             )
+            val daily = keepStoredVitals(dailyFresh, storedByDay[dailyFresh.day])
             // Skin-temp deviation must be attached before Charge scoring, or the 5%-weighted skin-temp
             // term never enters the formula.
             val bl = currentBaselines()
@@ -722,8 +731,8 @@ object IntelligenceEngine {
             }
             // Fold this night's values into the running baseline so the NEXT night scores against
             // strictly prior state (chronological, not shared).
-            res.daily.avgHrv?.let { hrvState = Baselines.update(hrvState, it, hrvCfg) }
-            res.daily.restingHr?.let { rhrState = Baselines.update(rhrState, it.toDouble(), rhrCfg) }
+            daily.avgHrv?.let { hrvState = Baselines.update(hrvState, it, hrvCfg) }
+            daily.restingHr?.let { rhrState = Baselines.update(rhrState, it.toDouble(), rhrCfg) }
             res.daily.respRateBpm?.let { respState = Baselines.update(respState, it, respCfg) }
             res.nightlySkinTempC?.let { skinState = Baselines.update(skinState, it, skinCfg) }
             RestScorer.restFromDaily(daily)?.let { rest ->
@@ -1184,6 +1193,15 @@ object IntelligenceEngine {
             updated.add(row.copy(energyKcal = energyKcal, avgHr = s.avgHr, maxHr = s.maxHr, strain = s.strain))
         }
         if (updated.isNotEmpty()) repo.upsertWorkouts(updated)
+    }
+
+    /** Fills a re-scored night's missing HRV / resting HR from the row already stored for that day. */
+    internal fun keepStoredVitals(fresh: DailyMetric, stored: DailyMetric?): DailyMetric {
+        if (stored == null) return fresh
+        return fresh.copy(
+            avgHrv = fresh.avgHrv ?: stored.avgHrv,
+            restingHr = fresh.restingHr ?: stored.restingHr,
+        )
     }
 
     /**
