@@ -1,5 +1,10 @@
 package com.noop.ui.whoop
 
+import com.noop.analytics.SleepBreathing
+import com.noop.ui.HomeBreathingCard
+import com.noop.ui.loadBreathing
+import com.noop.ui.loadSleeps
+import com.noop.ui.localDayString
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -26,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,8 +93,6 @@ import kotlin.math.roundToInt
 /** One value per LAUNCH: the fresh-process day landing runs once and never fights in-session memory. */
 private var whoopHomeSnappedToTodayThisLaunch = false
 
-/** The stored Effort axis maximum, mapped to the user's display scale for the ring. */
-private const val EFFORT_STORED_MAX = 100.0
 
 /** Charge and Rest are percentages, so their ring fractions divide by this. */
 private const val SCORE_MAX = 100.0
@@ -124,6 +128,14 @@ fun WhoopHomeScreen(
     }
 
     val state = rememberWhoopHomeState(viewModel, dayOffset)
+    // The shown day's night breathing read (5/MG SpO2 dips), for the summary card under the monitors.
+    var homeBreathing by remember { mutableStateOf<SleepBreathing.Night?>(null) }
+    LaunchedEffect(state.dayKey, state.days) {
+        homeBreathing = runCatching {
+            val night = loadSleeps(viewModel).lastOrNull { localDayString(it.effectiveEndTs) == state.dayKey }
+            night?.let { loadBreathing(viewModel, it.effectiveStartTs, it.effectiveEndTs) }
+        }.getOrNull()
+    }
     val effortScale = UnitPrefs.effortScale(context)
     val tempUnit = UnitPrefs.temperature(context)
     // The Health page's own roll-up, off the same rows, so the monitor tile and that page never
@@ -228,6 +240,7 @@ fun WhoopHomeScreen(
                     onOpenStress = onOpenStress,
                 )
             }
+            item { HomeBreathingCard(night = homeBreathing, onClick = onOpenSleep) }
             item { WhoopSectionRow("My Day") { QuickActionDisc(onClick = onQuickActions) } }
             // A session is a now-thing, so the entry is today-only; a running one keeps it regardless.
             if (state.isToday && (liveSessionsEnabled || liveSession != null)) {
@@ -417,17 +430,17 @@ private fun whoopHeroRings(
     val charge = state.metric?.recovery ?: state.carriedDay?.recovery
     return listOf(
         WhoopHeroRing(
-            label = "Rest",
+            label = "Sleep",
             value = state.restScore,
             fraction = state.restScore?.div(SCORE_MAX),
-            tint = Palette.recoveryColor(state.restScore ?: 0.0),
+            tint = Palette.restColor,
             format = { it.roundToInt().toString() },
             emptyTitle = NO_DATA,
             unit = PERCENT,
             onClick = onOpenSleep,
         ),
         WhoopHeroRing(
-            label = "Charge",
+            label = "Recovery",
             value = charge,
             fraction = charge?.div(SCORE_MAX),
             tint = Palette.recoveryColor(charge ?: 0.0),
@@ -438,10 +451,10 @@ private fun whoopHeroRings(
             onClick = onOpenRecovery,
         ),
         WhoopHeroRing(
-            label = "Effort",
+            label = "Strain",
             value = effort,
             fraction = if (effortMax > 0.0) effort?.div(effortMax) else null,
-            tint = Palette.effortTint((state.effort ?: 0.0) / EFFORT_STORED_MAX),
+            tint = Palette.effortColor,
             // One decimal on either scale, the same as the Effort tile and the Strain screen: rounding
             // to a whole here printed 71 on the ring for the 70.8 both of those show.
             format = { value -> String.format(Locale.US, "%.1f", value) },

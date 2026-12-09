@@ -53,10 +53,10 @@ internal fun WhoopStrainRecoveryCard(
             NoopCardHeader("Strain & recovery", onClick = onOpenTrends)
             DualAxisTrendChart(
                 dayLabels = week.labels,
-                leftName = "Effort",
+                leftName = "Strain",
                 leftValues = week.strain.map { v -> v?.let { UnitFormatter.effortValue(it, scale) } },
                 leftMax = effortMax,
-                rightName = "Charge",
+                rightName = "Recovery",
                 rightValues = week.columns.map { byDay[it.day]?.recovery },
                 rightMax = CHARGE_AXIS_MAX,
                 leftColor = Palette.effortColor,

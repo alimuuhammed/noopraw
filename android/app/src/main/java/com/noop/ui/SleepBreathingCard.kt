@@ -145,3 +145,46 @@ private fun BreathingTrace(night: SleepBreathing.Night, dipColor: Color) {
         drawPath(path, lineColor, style = Stroke(width = 2.dp.toPx()))
     }
 }
+
+/** The Home page's one-line breathing read for the shown night; taps through to the Sleep tab. */
+@Composable
+fun HomeBreathingCard(night: SleepBreathing.Night?, onClick: () -> Unit) {
+    NoopCard(padding = Metrics.space14) {
+        Column(verticalArrangement = Arrangement.spacedBy(Metrics.space8)) {
+            NoopCardHeader("Night oxygen", onClick = onClick)
+            if (night == null) {
+                Text(
+                    "No SpO2 readings for this night",
+                    style = NoopType.footnote,
+                    color = Palette.textTertiary,
+                )
+            } else {
+                androidx.compose.foundation.layout.Row(
+                    horizontalArrangement = Arrangement.spacedBy(Metrics.space12),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text(
+                        String.format(Locale.US, "%.0f%%", night.meanPct),
+                        style = NoopType.number(20f),
+                        color = Palette.textPrimary,
+                        maxLines = 1,
+                    )
+                    Column {
+                        Text(
+                            "${SleepBreathing.formatPerHour(night.dipsPerHour)} dips/hr · ${breathingBandLabel(night.band)}",
+                            style = NoopType.subhead,
+                            color = breathingBandColor(night.band),
+                            maxLines = 1,
+                        )
+                        Text(
+                            "Lowest ${night.nadirPct}% · ${night.minutesBelow90.roundToInt()} min under 90%",
+                            style = NoopType.footnote,
+                            color = Palette.textTertiary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
