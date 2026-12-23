@@ -811,6 +811,14 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_illness_baseline_z_series(
     ): Int
+    external fun uniffi_whoop_ffi_checksum_func_fit_personal(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_recovery_driver_rows_fitted(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_recovery_score_fitted(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_strain_score_fitted(
+    ): Int
     external fun uniffi_whoop_ffi_checksum_func_daily_resting_hr(
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_effort_on_axis(
@@ -1238,6 +1246,14 @@ internal object UniffiLib {
     external fun uniffi_whoop_ffi_fn_func_illness_baseline_cfg(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_illness_baseline_z_series(`values`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_fit_personal(`days`: RustBuffer.ByValue,`workouts`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_recovery_driver_rows_fitted(`d`: RustBuffer.ByValue,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_recovery_score_fitted(`d`: RustBuffer.ByValue,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_strain_score_fitted(`hr`: RustBuffer.ByValue,`maxHr`: RustBuffer.ByValue,`restingHr`: Double,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_daily_resting_hr(`sessionFloors`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1683,6 +1699,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_illness_baseline_z_series() != 61346) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_fit_personal() != 47080) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_recovery_driver_rows_fitted() != 64982) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_recovery_score_fitted() != 3300) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_strain_score_fitted() != 8328) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_daily_resting_hr() != 6631) {
@@ -4588,6 +4616,62 @@ public object FfiConverterTypeHistorySummary: FfiConverterRustBuffer<HistorySumm
 
 
 /**
+ * Held-out error against WHOOP, shipped formula against the fit, in 0-100 points.
+ */
+data class HoldoutInfo (
+    var `train`: kotlin.UInt
+    , 
+    var `test`: kotlin.UInt
+    , 
+    var `maeStandard`: kotlin.Double
+    , 
+    var `maeFitted`: kotlin.Double
+    , 
+    var `accepted`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHoldoutInfo: FfiConverterRustBuffer<HoldoutInfo> {
+    override fun read(buf: ByteBuffer): HoldoutInfo {
+        return HoldoutInfo(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HoldoutInfo) = (
+            FfiConverterUInt.allocationSize(value.`train`) +
+            FfiConverterUInt.allocationSize(value.`test`) +
+            FfiConverterDouble.allocationSize(value.`maeStandard`) +
+            FfiConverterDouble.allocationSize(value.`maeFitted`) +
+            FfiConverterBoolean.allocationSize(value.`accepted`)
+    )
+
+    override fun write(value: HoldoutInfo, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`train`, buf)
+            FfiConverterUInt.write(value.`test`, buf)
+            FfiConverterDouble.write(value.`maeStandard`, buf)
+            FfiConverterDouble.write(value.`maeFitted`, buf)
+            FfiConverterBoolean.write(value.`accepted`, buf)
+    }
+}
+
+
+
+/**
  * One bucket's aggregates: epoch-ms start, local `hour` (0–23), mean HR (None below the sample gate),
  * RMSSD (None on insufficient clean R-R) and the bucket's mean dynamic accel in g (None when absent).
  */
@@ -6126,6 +6210,74 @@ public object FfiConverterTypePackInfo: FfiConverterRustBuffer<PackInfo> {
 
 
 
+data class PersonalFitInfo (
+    var `recoveryDays`: kotlin.UInt
+    , 
+    var `recoveryDaysNeeded`: kotlin.UInt
+    , 
+    var `recoveryHoldout`: HoldoutInfo?
+    , 
+    var `recoveryFit`: RecoveryFitInfo?
+    , 
+    var `strainWorkouts`: kotlin.UInt
+    , 
+    var `strainWorkoutsNeeded`: kotlin.UInt
+    , 
+    var `strainHoldout`: HoldoutInfo?
+    , 
+    var `strainFit`: StrainFitInfo?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePersonalFitInfo: FfiConverterRustBuffer<PersonalFitInfo> {
+    override fun read(buf: ByteBuffer): PersonalFitInfo {
+        return PersonalFitInfo(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalTypeHoldoutInfo.read(buf),
+            FfiConverterOptionalTypeRecoveryFitInfo.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalTypeHoldoutInfo.read(buf),
+            FfiConverterOptionalTypeStrainFitInfo.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PersonalFitInfo) = (
+            FfiConverterUInt.allocationSize(value.`recoveryDays`) +
+            FfiConverterUInt.allocationSize(value.`recoveryDaysNeeded`) +
+            FfiConverterOptionalTypeHoldoutInfo.allocationSize(value.`recoveryHoldout`) +
+            FfiConverterOptionalTypeRecoveryFitInfo.allocationSize(value.`recoveryFit`) +
+            FfiConverterUInt.allocationSize(value.`strainWorkouts`) +
+            FfiConverterUInt.allocationSize(value.`strainWorkoutsNeeded`) +
+            FfiConverterOptionalTypeHoldoutInfo.allocationSize(value.`strainHoldout`) +
+            FfiConverterOptionalTypeStrainFitInfo.allocationSize(value.`strainFit`)
+    )
+
+    override fun write(value: PersonalFitInfo, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`recoveryDays`, buf)
+            FfiConverterUInt.write(value.`recoveryDaysNeeded`, buf)
+            FfiConverterOptionalTypeHoldoutInfo.write(value.`recoveryHoldout`, buf)
+            FfiConverterOptionalTypeRecoveryFitInfo.write(value.`recoveryFit`, buf)
+            FfiConverterUInt.write(value.`strainWorkouts`, buf)
+            FfiConverterUInt.write(value.`strainWorkoutsNeeded`, buf)
+            FfiConverterOptionalTypeHoldoutInfo.write(value.`strainHoldout`, buf)
+            FfiConverterOptionalTypeStrainFitInfo.write(value.`strainFit`, buf)
+    }
+}
+
+
+
 /**
  * A body-clock phase estimate. `confidence` is "unreadable"/"wide"/"solid"; `lean` is
  * "earlier"/"aligned"/"later" (the app renders the sentence from these).
@@ -6559,6 +6711,189 @@ public object FfiConverterTypeRecoveryDrivers: FfiConverterRustBuffer<RecoveryDr
             FfiConverterOptionalDouble.write(value.`recoveryIndexSlope`, buf)
             FfiConverterOptionalTypeDriverBaselineInfo.write(value.`effortBaseline`, buf)
             FfiConverterOptionalDouble.write(value.`priorDayEffort`, buf)
+    }
+}
+
+
+
+/**
+ * The seven fitted recovery coefficients, intercept first.
+ */
+data class RecoveryFitInfo (
+    var `coefficients`: List<kotlin.Double>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRecoveryFitInfo: FfiConverterRustBuffer<RecoveryFitInfo> {
+    override fun read(buf: ByteBuffer): RecoveryFitInfo {
+        return RecoveryFitInfo(
+            FfiConverterSequenceDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RecoveryFitInfo) = (
+            FfiConverterSequenceDouble.allocationSize(value.`coefficients`)
+    )
+
+    override fun write(value: RecoveryFitInfo, buf: ByteBuffer) {
+            FfiConverterSequenceDouble.write(value.`coefficients`, buf)
+    }
+}
+
+
+
+/**
+ * One export day. `day` counts calendar days; `strain` and `recovery` are 0-100.
+ */
+data class ReferenceDayInfo (
+    var `day`: kotlin.Long
+    , 
+    var `hrv`: kotlin.Double?
+    , 
+    var `rhr`: kotlin.Double?
+    , 
+    var `resp`: kotlin.Double?
+    , 
+    var `sleepPerf`: kotlin.Double?
+    , 
+    var `skinTempC`: kotlin.Double?
+    , 
+    var `strain`: kotlin.Double?
+    , 
+    var `recovery`: kotlin.Double?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReferenceDayInfo: FfiConverterRustBuffer<ReferenceDayInfo> {
+    override fun read(buf: ByteBuffer): ReferenceDayInfo {
+        return ReferenceDayInfo(
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReferenceDayInfo) = (
+            FfiConverterLong.allocationSize(value.`day`) +
+            FfiConverterOptionalDouble.allocationSize(value.`hrv`) +
+            FfiConverterOptionalDouble.allocationSize(value.`rhr`) +
+            FfiConverterOptionalDouble.allocationSize(value.`resp`) +
+            FfiConverterOptionalDouble.allocationSize(value.`sleepPerf`) +
+            FfiConverterOptionalDouble.allocationSize(value.`skinTempC`) +
+            FfiConverterOptionalDouble.allocationSize(value.`strain`) +
+            FfiConverterOptionalDouble.allocationSize(value.`recovery`)
+    )
+
+    override fun write(value: ReferenceDayInfo, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`day`, buf)
+            FfiConverterOptionalDouble.write(value.`hrv`, buf)
+            FfiConverterOptionalDouble.write(value.`rhr`, buf)
+            FfiConverterOptionalDouble.write(value.`resp`, buf)
+            FfiConverterOptionalDouble.write(value.`sleepPerf`, buf)
+            FfiConverterOptionalDouble.write(value.`skinTempC`, buf)
+            FfiConverterOptionalDouble.write(value.`strain`, buf)
+            FfiConverterOptionalDouble.write(value.`recovery`, buf)
+    }
+}
+
+
+
+/**
+ * One logged workout: start (unix s), length, percent in zones 1-5, and its 0-100 strain.
+ */
+data class ReferenceWorkoutInfo (
+    var `start`: kotlin.Long
+    , 
+    var `minutes`: kotlin.Double
+    , 
+    var `zone1Pct`: kotlin.Double
+    , 
+    var `zone2Pct`: kotlin.Double
+    , 
+    var `zone3Pct`: kotlin.Double
+    , 
+    var `zone4Pct`: kotlin.Double
+    , 
+    var `zone5Pct`: kotlin.Double
+    , 
+    var `strain`: kotlin.Double
+    , 
+    var `maxHr`: kotlin.Double?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReferenceWorkoutInfo: FfiConverterRustBuffer<ReferenceWorkoutInfo> {
+    override fun read(buf: ByteBuffer): ReferenceWorkoutInfo {
+        return ReferenceWorkoutInfo(
+            FfiConverterLong.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReferenceWorkoutInfo) = (
+            FfiConverterLong.allocationSize(value.`start`) +
+            FfiConverterDouble.allocationSize(value.`minutes`) +
+            FfiConverterDouble.allocationSize(value.`zone1Pct`) +
+            FfiConverterDouble.allocationSize(value.`zone2Pct`) +
+            FfiConverterDouble.allocationSize(value.`zone3Pct`) +
+            FfiConverterDouble.allocationSize(value.`zone4Pct`) +
+            FfiConverterDouble.allocationSize(value.`zone5Pct`) +
+            FfiConverterDouble.allocationSize(value.`strain`) +
+            FfiConverterOptionalDouble.allocationSize(value.`maxHr`)
+    )
+
+    override fun write(value: ReferenceWorkoutInfo, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`start`, buf)
+            FfiConverterDouble.write(value.`minutes`, buf)
+            FfiConverterDouble.write(value.`zone1Pct`, buf)
+            FfiConverterDouble.write(value.`zone2Pct`, buf)
+            FfiConverterDouble.write(value.`zone3Pct`, buf)
+            FfiConverterDouble.write(value.`zone4Pct`, buf)
+            FfiConverterDouble.write(value.`zone5Pct`, buf)
+            FfiConverterDouble.write(value.`strain`, buf)
+            FfiConverterOptionalDouble.write(value.`maxHr`, buf)
     }
 }
 
@@ -8033,6 +8368,49 @@ public object FfiConverterTypeStrainCfgInfo: FfiConverterRustBuffer<StrainCfgInf
             FfiConverterDouble.write(value.`whoopDayStrainMax`, buf)
             FfiConverterDouble.write(value.`whoopDayStrainToEffort`, buf)
             FfiConverterDouble.write(value.`effortToWhoopDayStrain`, buf)
+    }
+}
+
+
+
+data class StrainFitInfo (
+    var `a`: kotlin.Double
+    , 
+    var `b`: kotlin.Double
+    , 
+    var `maxHr`: kotlin.Double?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeStrainFitInfo: FfiConverterRustBuffer<StrainFitInfo> {
+    override fun read(buf: ByteBuffer): StrainFitInfo {
+        return StrainFitInfo(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: StrainFitInfo) = (
+            FfiConverterDouble.allocationSize(value.`a`) +
+            FfiConverterDouble.allocationSize(value.`b`) +
+            FfiConverterOptionalDouble.allocationSize(value.`maxHr`)
+    )
+
+    override fun write(value: StrainFitInfo, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`a`, buf)
+            FfiConverterDouble.write(value.`b`, buf)
+            FfiConverterOptionalDouble.write(value.`maxHr`, buf)
     }
 }
 
@@ -10953,6 +11331,38 @@ public object FfiConverterOptionalTypeHistorySummary: FfiConverterRustBuffer<His
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeHoldoutInfo: FfiConverterRustBuffer<HoldoutInfo?> {
+    override fun read(buf: ByteBuffer): HoldoutInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeHoldoutInfo.read(buf)
+    }
+
+    override fun allocationSize(value: HoldoutInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeHoldoutInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: HoldoutInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeHoldoutInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeHrRecoveryInfo: FfiConverterRustBuffer<HrRecoveryInfo?> {
     override fun read(buf: ByteBuffer): HrRecoveryInfo? {
         if (buf.get().toInt() == 0) {
@@ -11305,6 +11715,38 @@ public object FfiConverterOptionalTypePpgFrame: FfiConverterRustBuffer<PpgFrame?
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeRecoveryFitInfo: FfiConverterRustBuffer<RecoveryFitInfo?> {
+    override fun read(buf: ByteBuffer): RecoveryFitInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeRecoveryFitInfo.read(buf)
+    }
+
+    override fun allocationSize(value: RecoveryFitInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeRecoveryFitInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: RecoveryFitInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeRecoveryFitInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeRhythmAgeInfo: FfiConverterRustBuffer<RhythmAgeInfo?> {
     override fun read(buf: ByteBuffer): RhythmAgeInfo? {
         if (buf.get().toInt() == 0) {
@@ -11359,6 +11801,38 @@ public object FfiConverterOptionalTypeSpo2RawMeans: FfiConverterRustBuffer<Spo2R
         } else {
             buf.put(1)
             FfiConverterTypeSpo2RawMeans.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeStrainFitInfo: FfiConverterRustBuffer<StrainFitInfo?> {
+    override fun read(buf: ByteBuffer): StrainFitInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeStrainFitInfo.read(buf)
+    }
+
+    override fun allocationSize(value: StrainFitInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeStrainFitInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: StrainFitInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeStrainFitInfo.write(value, buf)
         }
     }
 }
@@ -12347,6 +12821,62 @@ public object FfiConverterSequenceTypePpgSample: FfiConverterRustBuffer<List<Ppg
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePpgSample.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeReferenceDayInfo: FfiConverterRustBuffer<List<ReferenceDayInfo>> {
+    override fun read(buf: ByteBuffer): List<ReferenceDayInfo> {
+        val len = buf.getInt()
+        return List<ReferenceDayInfo>(len) {
+            FfiConverterTypeReferenceDayInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ReferenceDayInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeReferenceDayInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ReferenceDayInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeReferenceDayInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeReferenceWorkoutInfo: FfiConverterRustBuffer<List<ReferenceWorkoutInfo>> {
+    override fun read(buf: ByteBuffer): List<ReferenceWorkoutInfo> {
+        val len = buf.getInt()
+        return List<ReferenceWorkoutInfo>(len) {
+            FfiConverterTypeReferenceWorkoutInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ReferenceWorkoutInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeReferenceWorkoutInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ReferenceWorkoutInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeReferenceWorkoutInfo.write(it, buf)
         }
     }
 }
@@ -14197,6 +14727,69 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
     
         
         FfiConverterSequenceOptionalDouble.lower(`values`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Fits both scores to the export and judges each on its newest samples; fits come back even when
+         * refused, with `accepted` false.
+         */ fun `fitPersonal`(`days`: List<ReferenceDayInfo>, `workouts`: List<ReferenceWorkoutInfo>): PersonalFitInfo {
+            return FfiConverterTypePersonalFitInfo.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_fit_personal(
+    
+        
+        FfiConverterSequenceTypeReferenceDayInfo.lower(`days`),
+        FfiConverterSequenceTypeReferenceWorkoutInfo.lower(`workouts`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * [`recovery_driver_rows`] for the fitted score.
+         */ fun `recoveryDriverRowsFitted`(`d`: RecoveryDrivers, `fit`: RecoveryFitInfo): List<DriverRow> {
+            return FfiConverterSequenceTypeDriverRow.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_recovery_driver_rows_fitted(
+    
+        
+        FfiConverterTypeRecoveryDrivers.lower(`d`),
+        FfiConverterTypeRecoveryFitInfo.lower(`fit`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * [`recovery_score`] under the wearer's fit. `None` on a cold HRV baseline or a malformed fit.
+         */ fun `recoveryScoreFitted`(`d`: RecoveryDrivers, `fit`: RecoveryFitInfo): kotlin.Double? {
+            return FfiConverterOptionalDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_recovery_score_fitted(
+    
+        
+        FfiConverterTypeRecoveryDrivers.lower(`d`),
+        FfiConverterTypeRecoveryFitInfo.lower(`fit`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * [`strain_score`] on the wearer's fitted curve, with WHOOP's zone edges.
+         */ fun `strainScoreFitted`(`hr`: List<HrTick>, `maxHr`: kotlin.Double?, `restingHr`: kotlin.Double, `fit`: StrainFitInfo): kotlin.Double? {
+            return FfiConverterOptionalDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_strain_score_fitted(
+    
+        
+        FfiConverterSequenceTypeHrTick.lower(`hr`),
+        FfiConverterOptionalDouble.lower(`maxHr`),
+        FfiConverterDouble.lower(`restingHr`),
+        FfiConverterTypeStrainFitInfo.lower(`fit`),_status)
 }
     )
     }

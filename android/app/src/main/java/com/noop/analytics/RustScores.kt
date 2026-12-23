@@ -99,8 +99,8 @@ internal object RustScores {
         recoveryIndexSlope: Double? = null,
         effortBaseline: RecoveryScorer.DriverBaseline? = null,
         priorDayEffort: Double? = null,
-    ): Double? = uniffi.whoop_ffi.recoveryScore(
-        RecoveryDrivers(
+    ): Double? {
+        val drivers = RecoveryDrivers(
             hrv = hrv,
             rhr = rhr,
             resp = resp,
@@ -113,8 +113,10 @@ internal object RustScores {
             recoveryIndexSlope = recoveryIndexSlope,
             effortBaseline = baseline(effortBaseline),
             priorDayEffort = priorDayEffort,
-        ),
-    )
+        )
+        val fit = PersonalFit.recovery ?: return uniffi.whoop_ffi.recoveryScore(drivers)
+        return uniffi.whoop_ffi.recoveryScoreFitted(drivers, fit)
+    }
 
     /**
      * [BaselineState] convenience overload: converts each [BaselineState] to a [RecoveryScorer.DriverBaseline],
@@ -172,8 +174,8 @@ internal object RustScores {
         recoveryIndexSlope: Double? = null,
         effortBaseline: BaselineState? = null,
         priorDayEffort: Double? = null,
-    ): List<DriverRow> = uniffi.whoop_ffi.recoveryDriverRows(
-        RecoveryDrivers(
+    ): List<DriverRow> {
+        val drivers = RecoveryDrivers(
             hrv = hrv,
             rhr = rhr,
             resp = resp,
@@ -186,8 +188,10 @@ internal object RustScores {
             recoveryIndexSlope = recoveryIndexSlope,
             effortBaseline = effortBaseline?.let { baseline(RecoveryScorer.DriverBaseline(it)) },
             priorDayEffort = priorDayEffort,
-        ),
-    )
+        )
+        val fit = PersonalFit.recovery ?: return uniffi.whoop_ffi.recoveryDriverRows(drivers)
+        return uniffi.whoop_ffi.recoveryDriverRowsFitted(drivers, fit)
+    }
 
     fun recoveryIndexSlope(hr: List<HrSample>, start: Long, end: Long): Double? =
         uniffi.whoop_ffi.recoveryIndexSlope(hrTicks(hr), start, end)
@@ -205,6 +209,13 @@ internal object RustScores {
         sex: String,
         denominator: Double,
     ): Double? = uniffi.whoop_ffi.strainScore(hrTicks(hr), maxHR, restingHR, method(method), sex, denominator)
+
+    /** One workout's strain: the wearer's fit when one is on, else the standard Edwards score. */
+    fun workoutStrain(hr: List<HrSample>, maxHR: Double?, restingHR: Double, sex: String): Double? {
+        val fit = PersonalFit.strain
+            ?: return strain(hr, maxHR, restingHR, StrainScorer.Method.EDWARDS, sex, strainDenominator())
+        return uniffi.whoop_ffi.strainScoreFitted(hrTicks(hr), maxHR, restingHR, fit)
+    }
 
     fun strainDenominator(): Double = uniffi.whoop_ffi.strainDefaultDenominator()
 
@@ -652,8 +663,9 @@ internal object RustScores {
         maxHR: Double?,
         age: Double?,
         profile: UserProfile?,
-    ): List<ExerciseSession> =
-        uniffi.whoop_ffi.workoutDetect(
+    ): List<ExerciseSession> {
+        val fit = PersonalFit.strain
+        return uniffi.whoop_ffi.workoutDetect(
             hrTicks(hr),
             gravity.map { WorkoutGravitySample(it.ts, it.x, it.y, it.z) },
             restingHR,
@@ -663,12 +675,17 @@ internal object RustScores {
             profile?.heightCm ?: 0.0,
             profile?.sex ?: "",
         ).map { w ->
+            val fitted = fit?.let { f ->
+                val bout = hr.filter { it.ts in w.start..w.end }
+                val rest = restingHR ?: StrainScorer.defaultRestingHR
+                w.hrmax?.let { uniffi.whoop_ffi.strainScoreFitted(hrTicks(bout), it, rest, f) }
+            }
             ExerciseSession(
                 start = w.start,
                 end = w.end,
                 avgHR = w.avgHr,
                 peakHR = w.peakHr,
-                strain = w.strain,
+                strain = fitted ?: w.strain,
                 durationS = w.durationS,
                 zoneTimePct = w.zoneTime.associate { it.zone to it.pct },
                 avgHRRPct = w.avgHrrPct,
@@ -678,6 +695,7 @@ internal object RustScores {
                 caloriesKJ = w.caloriesKj,
             )
         }
+    }
 
     /** Bout energy `(kcal, kJ)`. Profile gaps fall back to the neutral 70 kg / 170 cm / 30 y figures. */
     fun caloriesBout(

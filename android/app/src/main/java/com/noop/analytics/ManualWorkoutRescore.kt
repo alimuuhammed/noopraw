@@ -36,7 +36,7 @@ object ManualWorkoutRescore {
         // Integer mean, matching AppViewModel.endWorkout (truncates toward zero).
         val avg = bpms.sum() / bpms.size
         val peak = bpms.maxOrNull() ?: 0
-        val strain = StrainScorer.strain(windowSamples, maxHR = hrMax, sex = profile.sex)
+        val strain = StrainScorer.workoutStrain(windowSamples, maxHR = hrMax, sex = profile.sex)
         val kcalRaw = Calories.estimateBoutCalories(windowSamples, profile, hrMax, null).first
         return Scored(avg, peak, strain, if (kcalRaw > 0) kcalRaw else null)
     }

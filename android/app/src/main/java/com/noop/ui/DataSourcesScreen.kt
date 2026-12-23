@@ -293,6 +293,8 @@ fun DataSourcesScreen(vm: AppViewModel, onOpenAppleHealth: () -> Unit = {}) {
         }
         }
 
+        item { PersonalFitCard(vm, hasHistory = (whoopDays ?: 0) > 0) }
+
         // --- Oura ring (experimental) ---
         item {
         SourceCard(
@@ -559,7 +561,7 @@ fun DataSourcesScreen(vm: AppViewModel, onOpenAppleHealth: () -> Unit = {}) {
 // MARK: - Source card (mirrors the macOS private `card(...)` builder)
 
 @Composable
-private fun SourceCard(
+internal fun SourceCard(
     title: String,
     icon: ImageVector,
     subtitle: String,
@@ -612,7 +614,7 @@ private fun RoadmapNote(text: String) {
 // MARK: - Backup action button (matches the accent fill used by CoachPrimaryButton)
 
 @Composable
-private fun BackupButton(
+internal fun BackupButton(
     label: String,
     icon: ImageVector,
     enabled: Boolean,

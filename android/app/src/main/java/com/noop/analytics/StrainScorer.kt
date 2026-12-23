@@ -82,4 +82,12 @@ object StrainScorer {
         // Delegates to RustScores.
         return RustScores.strain(hr, maxHR, restingHR, method, sex, denominator)
     }
+
+    /** Strain of one workout, which follows the wearer's fit when it is on. */
+    fun workoutStrain(
+        hr: List<HrSample>,
+        maxHR: Double? = null,
+        restingHR: Double = defaultRestingHR,
+        sex: String = "male",
+    ): Double? = RustScores.workoutStrain(hr, maxHR, restingHR, sex)
 }

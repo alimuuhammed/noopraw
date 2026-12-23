@@ -15,6 +15,10 @@ concurrency:
   group: ali-build-${{ github.ref }}
   cancel-in-progress: true
 
+# The engine version the app's libraries are built from, before engine/*.patch.
+env:
+  ENGINE_REF: 69eebfc760d0726a1e7feee1475ec1be1e76f20c
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -23,6 +27,31 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+      - name: Check out the calculation engine
+        uses: actions/checkout@v4
+        with:
+          repository: tanarchytan/whoop-rs
+          ref: ${{ env.ENGINE_REF }}
+          path: whoop-rs
+      - name: Patch the engine
+        working-directory: whoop-rs
+        run: |
+          git apply ../engine/personal-fit.patch
+          sed -i '/^\[patch\.crates-io\]$/,/^btleplug/d' Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+          echo "WHOOP_RS_DIR=$PWD" >> "$GITHUB_ENV"
+      - name: Build the engine for Android
+        working-directory: whoop-rs
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+          CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal
+          rustup override set 1.96.1
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          python3 tools/sync-jnilibs.py --sync --app-src "$GITHUB_WORKSPACE/android/app/src"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,3 +74,52 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "NOOP Ali 10.0.${{ github.run_number }}" \
             --notes "$(git log -1 --format=%s)"
+
+  # Reported beside the APK; a failure here does not hold the release back.
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the calculation engine
+        uses: actions/checkout@v4
+        with:
+          repository: tanarchytan/whoop-rs
+          ref: ${{ env.ENGINE_REF }}
+          path: whoop-rs
+      - name: Patch the engine
+        working-directory: whoop-rs
+        run: |
+          git apply ../engine/personal-fit.patch
+          sed -i '/^\[patch\.crates-io\]$/,/^btleplug/d' Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+          echo "WHOOP_RS_DIR=$PWD" >> "$GITHUB_ENV"
+      - name: Test the calibration maths
+        working-directory: whoop-rs
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal
+          rustup override set 1.96.1
+          cargo test --release -p physio-algo --lib -- personal_fit recovery strain
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: App unit tests
+        working-directory: android
+        # The host library is what tests load; the phone libraries are the other job's work.
+        run: ./gradlew testFullDebugUnitTest -x syncRustJniLibs --no-daemon --continue -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
+      - name: List test results
+        if: always()
+        working-directory: android
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          total = failed = skipped = 0
+          for f in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+              r = ET.parse(f).getroot()
+              total += int(r.get('tests', 0)); skipped += int(r.get('skipped', 0))
+              for c in r.iter('testcase'):
+                  if c.find('failure') is not None or c.find('error') is not None:
+                      failed += 1; print('FAILED', c.get('classname'), c.get('name'))
+          print(f'tests={total} failed={failed} skipped={skipped}')
+          PY

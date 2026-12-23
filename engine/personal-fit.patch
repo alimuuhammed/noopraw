@@ -1,0 +1,1021 @@
+diff --git a/crates/physio-algo/src/lib.rs b/crates/physio-algo/src/lib.rs
+index cc706ad..08c7c84 100644
+--- a/crates/physio-algo/src/lib.rs
++++ b/crates/physio-algo/src/lib.rs
+@@ -27,6 +27,7 @@ pub mod hydration;
+ pub mod imu_features;
+ pub mod lda;
+ pub mod nap;
++pub mod personal_fit;
+ pub mod ppg;
+ pub mod ramps;
+ pub mod recovery;
+diff --git a/crates/physio-algo/src/personal_fit.rs b/crates/physio-algo/src/personal_fit.rs
+new file mode 100644
+index 0000000..be2966f
+--- /dev/null
++++ b/crates/physio-algo/src/personal_fit.rs
+@@ -0,0 +1,669 @@
++//! Fits recovery and strain to one wearer's own WHOOP export. A fit is offered only when it lands
++//! closer to WHOOP than the shipped formula on the newest samples, which it never trained on.
++//! Recovery refits the logistic over the shipped drivers; strain refits `a·ln(1 + TRIMP/b)`.
++
++use std::collections::HashMap;
++
++use crate::baselines::{self, BaselineState, MetricCfg};
++use crate::hr_sample::HrSample;
++use crate::recovery::{self, DriverBaseline, RecoveryInput};
++use crate::recovery_drivers::{self, DriverKind, DriverRow};
++use crate::strain;
++
++/// Scored days needed before a recovery fit is attempted.
++pub const MIN_RECOVERY_DAYS: usize = 30;
++/// Logged workouts with zone shares needed before a strain fit is attempted.
++pub const MIN_STRAIN_WORKOUTS: usize = 20;
++/// Share of the newest samples held out from training, and the fewest held out.
++pub const HOLDOUT_SHARE: f64 = 0.3;
++pub const MIN_HOLDOUT: usize = 6;
++/// Mean held-out error a fit must remove, in 0-100 score points, before it is offered.
++pub const MIN_GAIN: f64 = 1.0;
++
++const COEFFS: usize = 7;
++/// Pull of each coefficient toward the shipped one, so a short history moves it only a little.
++const SLOPE_PRIOR: f64 = 2.0;
++const INTERCEPT_PRIOR: f64 = 0.5;
++
++/// One day of a WHOOP export. `day` counts calendar days; `strain` and `recovery` are 0-100.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct ReferenceDay {
++    pub day: i64,
++    pub hrv: Option<f64>,
++    pub rhr: Option<f64>,
++    pub resp: Option<f64>,
++    pub sleep_perf: Option<f64>,
++    pub skin_temp_c: Option<f64>,
++    pub strain: Option<f64>,
++    pub recovery: Option<f64>,
++}
++
++/// One logged workout: length, percent of it in each of the five zones, and its 0-100 strain.
++#[derive(Clone, Copy, Debug)]
++pub struct ReferenceWorkout {
++    pub start: i64,
++    pub minutes: f64,
++    pub zone_pct: [f64; 5],
++    pub strain: f64,
++    pub max_hr: Option<f64>,
++}
++
++/// Logistic coefficients: intercept, then HRV, resting HR, respiration, sleep, skin temp, prior strain,
++/// each driver signed so that higher means better recovery.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct RecoveryFit {
++    pub coef: [f64; COEFFS],
++}
++
++/// Strain curve `a·ln(1 + TRIMP/b)` over zone TRIMP, with the peak HR the workouts reached.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct StrainFit {
++    pub a: f64,
++    pub b: f64,
++    pub max_hr: Option<f64>,
++}
++
++/// Held-out verdict: mean absolute error against WHOOP for the shipped formula and for the fit.
++#[derive(Clone, Copy, Debug)]
++pub struct Holdout {
++    pub train: usize,
++    pub test: usize,
++    pub mae_shipped: f64,
++    pub mae_fitted: f64,
++    pub accepted: bool,
++}
++
++/// A fit attempt: how many samples were usable, and the verdict once there were enough.
++#[derive(Clone, Copy, Debug)]
++pub struct Attempt<F> {
++    pub samples: usize,
++    pub result: Option<(Holdout, F)>,
++}
++
++/// The shipped weights written as logistic coefficients with every driver present.
++pub fn shipped_coefficients() -> [f64; COEFFS] {
++    let w = [
++        recovery::W_HRV,
++        recovery::W_RHR,
++        recovery::W_RESP,
++        recovery::W_SLEEP,
++        recovery::W_SKIN_TEMP,
++        recovery::W_ACTIVITY_BALANCE,
++    ];
++    let total: f64 = w.iter().sum();
++    let mut out = [0.0; COEFFS];
++    out[0] = -recovery::LOGISTIC_K * recovery::LOGISTIC_Z0;
++    for (i, weight) in w.iter().enumerate() {
++        out[i + 1] = recovery::LOGISTIC_K * weight / total;
++    }
++    out
++}
++
++/// The present drivers as `(kind, coefficient index, signed value)`.
++fn drivers(i: &RecoveryInput) -> Vec<(DriverKind, usize, f64)> {
++    let z = |v: f64, b: DriverBaseline| recovery::z_score(v, b.mean, b.spread);
++    let mut out = Vec::with_capacity(COEFFS - 1);
++    if let Some(b) = i.hrv_baseline {
++        out.push((DriverKind::Hrv, 1, z(i.hrv, b)));
++    }
++    if let Some(b) = i.rhr_baseline {
++        out.push((DriverKind::RestingHr, 2, -z(i.rhr, b)));
++    }
++    if let (Some(resp), Some(b)) = (i.resp, i.resp_baseline) {
++        out.push((DriverKind::Respiratory, 3, -z(resp, b)));
++    }
++    if let Some(sp) = i.sleep_perf {
++        let v = (sp - recovery::SLEEP_PERF_CENTER) / recovery::SLEEP_PERF_SCALE;
++        out.push((DriverKind::Sleep, 4, v));
++    }
++    if let Some(dev) = i.skin_temp_dev {
++        out.push((DriverKind::SkinTemp, 5, -dev.abs() / recovery::SKIN_TEMP_DEV_SCALE));
++    }
++    if let (Some(load), Some(b)) = (i.prior_day_effort, i.effort_baseline) {
++        out.push((DriverKind::ActivityBalance, 6, -z(load, b)));
++    }
++    out
++}
++
++fn design_row(i: &RecoveryInput) -> [f64; COEFFS] {
++    let mut x = [0.0; COEFFS];
++    x[0] = 1.0;
++    for (_, j, v) in drivers(i) {
++        x[j] = v;
++    }
++    x
++}
++
++fn logistic(eta: f64) -> f64 {
++    1.0 / (1.0 + (-eta).exp())
++}
++
++fn dot(a: &[f64; COEFFS], b: &[f64; COEFFS]) -> f64 {
++    a.iter().zip(b).map(|(p, q)| p * q).sum()
++}
++
++fn usable(i: &RecoveryInput) -> bool {
++    i.hrv_baseline_usable && i.hrv_baseline.is_some()
++}
++
++/// Recovery in [0, 100] from a fitted logistic; `None` while the HRV baseline is still cold.
++pub fn recovery_fitted(input: &RecoveryInput, fit: &RecoveryFit) -> Option<f64> {
++    usable(input).then(|| 100.0 * logistic(dot(&fit.coef, &design_row(input))))
++}
++
++/// The breakdown behind [`recovery_fitted`], in the same shape as the shipped score's rows.
++pub fn driver_rows_fitted(input: &RecoveryInput, fit: &RecoveryFit) -> Vec<DriverRow> {
++    if !usable(input) {
++        return Vec::new();
++    }
++    let present = drivers(input);
++    let points = recovery_drivers::shapley(present.len(), |mask| {
++        let eta: f64 = present
++            .iter()
++            .enumerate()
++            .filter(|(i, _)| mask >> i & 1 == 1)
++            .map(|(_, d)| fit.coef[d.1] * d.2)
++            .sum();
++        100.0 * logistic(fit.coef[0] + eta)
++    });
++    let signed: Vec<(DriverKind, f64)> = present.iter().map(|d| (d.0, d.2)).collect();
++    recovery_drivers::rows_from(&signed, &points, input.skin_temp_dev)
++}
++
++struct Sample {
++    x: [f64; COEFFS],
++    truth: f64,
++    shipped: f64,
++}
++
++/// Replays the export oldest first so every day is scored against strictly earlier baselines.
++fn recovery_samples(days: &[ReferenceDay]) -> Vec<Sample> {
++    let mut sorted: Vec<&ReferenceDay> = days.iter().collect();
++    sorted.sort_by_key(|d| d.day);
++
++    let hrv_cfg = MetricCfg::hrv();
++    let rhr_cfg = MetricCfg::resting_hr();
++    let resp_cfg = MetricCfg::resp();
++    let skin_cfg = MetricCfg::skin_temp();
++    let load_cfg = MetricCfg::strain();
++    let mut hrv: Option<BaselineState> = None;
++    let (mut rhr, mut resp, mut skin, mut load) = (hrv, hrv, hrv, hrv);
++    let mut strain_by_day: HashMap<i64, f64> = HashMap::new();
++    let driver = |s: BaselineState| DriverBaseline { mean: s.baseline, spread: s.spread };
++    let ready = |s: Option<BaselineState>| s.filter(|b| b.usable());
++
++    let mut out = Vec::new();
++    for d in sorted {
++        if let (Some(truth), Some(h), Some(r)) = (d.recovery, d.hrv, d.rhr) {
++            let skin_dev = match (d.skin_temp_c, ready(skin)) {
++                (Some(t), Some(b)) if (skin_cfg.min_val..=skin_cfg.max_val).contains(&t) => {
++                    Some(((t - b.baseline) * 100.0).round() / 100.0)
++                }
++                _ => None,
++            };
++            let input = RecoveryInput {
++                hrv: h,
++                rhr: r,
++                resp: d.resp,
++                hrv_baseline: ready(hrv).map(driver),
++                rhr_baseline: rhr.map(driver),
++                resp_baseline: ready(resp).map(driver),
++                sleep_perf: d.sleep_perf,
++                skin_temp_dev: skin_dev,
++                hrv_baseline_usable: ready(hrv).is_some(),
++                recovery_index_slope: None,
++                effort_baseline: ready(load).map(driver),
++                prior_day_effort: strain_by_day.get(&(d.day - 1)).copied(),
++            };
++            if let Some(shipped) = recovery::recovery(&input) {
++                out.push(Sample { x: design_row(&input), truth: truth.clamp(0.0, 100.0), shipped });
++            }
++        }
++        hrv = Some(baselines::update(hrv, d.hrv, &hrv_cfg));
++        rhr = Some(baselines::update(rhr, d.rhr, &rhr_cfg));
++        resp = Some(baselines::update(resp, d.resp, &resp_cfg));
++        skin = Some(baselines::update(skin, d.skin_temp_c, &skin_cfg));
++        load = Some(baselines::update(load, d.strain, &load_cfg));
++        if let Some(s) = d.strain {
++            strain_by_day.insert(d.day, s);
++        }
++    }
++    out
++}
++
++/// Negative log-likelihood of the fractional logistic plus the pull toward the shipped coefficients.
++fn loss(samples: &[Sample], theta: &[f64; COEFFS], prior: &[f64; COEFFS]) -> f64 {
++    let softplus = |v: f64| if v > 30.0 { v } else { v.exp().ln_1p() };
++    let data: f64 = samples
++        .iter()
++        .map(|s| {
++            let eta = dot(theta, &s.x);
++            let y = s.truth / 100.0;
++            y * softplus(-eta) + (1.0 - y) * softplus(eta)
++        })
++        .sum();
++    let pull: f64 = (0..COEFFS)
++        .map(|j| 0.5 * prior_strength(j) * (theta[j] - prior[j]).powi(2))
++        .sum();
++    data + pull
++}
++
++fn prior_strength(j: usize) -> f64 {
++    if j == 0 {
++        INTERCEPT_PRIOR
++    } else {
++        SLOPE_PRIOR
++    }
++}
++
++/// Solves `m · x = v` by Gaussian elimination with partial pivoting; `m` is positive definite here.
++fn solve(mut m: [[f64; COEFFS]; COEFFS], mut v: [f64; COEFFS]) -> [f64; COEFFS] {
++    for c in 0..COEFFS {
++        let p = (c..COEFFS).max_by(|&a, &b| m[a][c].abs().total_cmp(&m[b][c].abs())).unwrap_or(c);
++        m.swap(c, p);
++        v.swap(c, p);
++        for r in c + 1..COEFFS {
++            let f = m[r][c] / m[c][c];
++            let pivot = m[c];
++            for (cell, above) in m[r].iter_mut().zip(pivot).skip(c) {
++                *cell -= f * above;
++            }
++            v[r] -= f * v[c];
++        }
++    }
++    let mut x = [0.0; COEFFS];
++    for c in (0..COEFFS).rev() {
++        let tail: f64 = (c + 1..COEFFS).map(|k| m[c][k] * x[k]).sum();
++        x[c] = (v[c] - tail) / m[c][c];
++    }
++    x
++}
++
++/// Damped Newton over the free coefficients; a fixed one stays at zero.
++fn newton(samples: &[Sample], prior: &[f64; COEFFS], free: &[bool; COEFFS]) -> [f64; COEFFS] {
++    let mut theta: [f64; COEFFS] = std::array::from_fn(|j| if free[j] { prior[j] } else { 0.0 });
++    for _ in 0..50 {
++        let mut grad = [0.0; COEFFS];
++        let mut hess = [[0.0; COEFFS]; COEFFS];
++        for s in samples {
++            let p = logistic(dot(&theta, &s.x));
++            let curve = p * (1.0 - p);
++            for (j, row) in hess.iter_mut().enumerate() {
++                grad[j] += (p - s.truth / 100.0) * s.x[j];
++                for (cell, x) in row.iter_mut().zip(s.x) {
++                    *cell += curve * s.x[j] * x;
++                }
++            }
++        }
++        for j in 0..COEFFS {
++            grad[j] += prior_strength(j) * (theta[j] - prior[j]);
++            hess[j][j] += prior_strength(j);
++        }
++        for j in (0..COEFFS).filter(|&j| !free[j]) {
++            grad[j] = 0.0;
++            hess[j] = [0.0; COEFFS];
++            hess.iter_mut().for_each(|row| row[j] = 0.0);
++            hess[j][j] = 1.0;
++        }
++        let step = solve(hess, grad);
++        let before = loss(samples, &theta, prior);
++        let mut size = 1.0;
++        let next = loop {
++            let cand: [f64; COEFFS] = std::array::from_fn(|j| theta[j] - size * step[j]);
++            if loss(samples, &cand, prior) <= before || size < 1e-4 {
++                break cand;
++            }
++            size *= 0.5;
++        };
++        let moved = (0..COEFFS).map(|j| (next[j] - theta[j]).abs()).fold(0.0, f64::max);
++        theta = next;
++        if moved < 1e-9 {
++            break;
++        }
++    }
++    theta
++}
++
++/// Fits the logistic, pinning to zero any driver that would otherwise score against its own direction.
++fn fit_logistic(samples: &[Sample]) -> RecoveryFit {
++    let prior = shipped_coefficients();
++    let mut free = [true; COEFFS];
++    loop {
++        let theta = newton(samples, &prior, &free);
++        let worst = (1..COEFFS)
++            .filter(|&j| free[j] && theta[j] < 0.0)
++            .min_by(|&a, &b| theta[a].total_cmp(&theta[b]));
++        match worst {
++            Some(j) => free[j] = false,
++            None => return RecoveryFit { coef: theta },
++        }
++    }
++}
++
++fn holdout_len(n: usize) -> usize {
++    ((n as f64 * HOLDOUT_SHARE).round() as usize).max(MIN_HOLDOUT).min(n)
++}
++
++/// Accepts a fit only when its mean held-out gain clears [`MIN_GAIN`] and its own standard error.
++fn judge(train: usize, truth: &[f64], shipped: &[f64], fitted: &[f64]) -> Holdout {
++    let n = truth.len() as f64;
++    let mae = |p: &[f64]| p.iter().zip(truth).map(|(a, b)| (a - b).abs()).sum::<f64>() / n;
++    let gains: Vec<f64> = (0..truth.len())
++        .map(|i| (shipped[i] - truth[i]).abs() - (fitted[i] - truth[i]).abs())
++        .collect();
++    let gain = gains.iter().sum::<f64>() / n;
++    let var = gains.iter().map(|g| (g - gain).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
++    Holdout {
++        train,
++        test: truth.len(),
++        mae_shipped: mae(shipped),
++        mae_fitted: mae(fitted),
++        accepted: gain >= MIN_GAIN && gain > (var / n).sqrt(),
++    }
++}
++
++/// Judges a recovery fit on the newest days, then refits it on all of them.
++pub fn fit_recovery(days: &[ReferenceDay]) -> Attempt<RecoveryFit> {
++    let samples = recovery_samples(days);
++    let n = samples.len();
++    if n < MIN_RECOVERY_DAYS {
++        return Attempt { samples: n, result: None };
++    }
++    let (train, test) = samples.split_at(n - holdout_len(n));
++    let trial = fit_logistic(train);
++    let truth: Vec<f64> = test.iter().map(|s| s.truth).collect();
++    let shipped: Vec<f64> = test.iter().map(|s| s.shipped).collect();
++    let fitted: Vec<f64> = test.iter().map(|s| 100.0 * logistic(dot(&trial.coef, &s.x))).collect();
++    let verdict = judge(train.len(), &truth, &shipped, &fitted);
++    Attempt { samples: n, result: Some((verdict, fit_logistic(&samples))) }
++}
++
++/// WHOOP's five zones on %HRR weighted 1-5; zone 1 opens at 40 %.
++pub fn whoop_zone_weight(bpm: f64, resting_hr: f64, hr_reserve: f64) -> f64 {
++    let pct = (bpm - resting_hr) / hr_reserve * 100.0;
++    [(90.0, 5.0), (80.0, 4.0), (70.0, 3.0), (60.0, 2.0), (40.0, 1.0)]
++        .iter()
++        .find(|(edge, _)| pct >= *edge)
++        .map_or(0.0, |(_, w)| *w)
++}
++
++/// TRIMP of a logged workout from its zone shares.
++pub fn zone_trimp(w: &ReferenceWorkout) -> f64 {
++    let weighted: f64 = w
++        .zone_pct
++        .iter()
++        .enumerate()
++        .map(|(i, p)| (i + 1) as f64 * p.clamp(0.0, 100.0) / 100.0)
++        .sum();
++    w.minutes.max(0.0) * weighted
++}
++
++fn log_curve(trimp: f64, a: f64, b: f64) -> f64 {
++    if trimp <= 0.0 {
++        return 0.0;
++    }
++    (a * (trimp / b).ln_1p()).clamp(0.0, strain::MAX_STRAIN)
++}
++
++/// Least squares for `a` at each `b` on a log grid from 0.1 to 10 000, keeping the best pair.
++fn fit_log_curve(pairs: &[(f64, f64)]) -> (f64, f64) {
++    let mut best = (f64::INFINITY, 1.0, 1.0);
++    for k in -10..=40 {
++        let b = 10f64.powf(f64::from(k) / 10.0);
++        let (mut xx, mut xy) = (0.0, 0.0);
++        for &(t, s) in pairs {
++            let x = (t / b).ln_1p();
++            xx += x * x;
++            xy += x * s;
++        }
++        let a = xy / xx;
++        let sse: f64 = pairs.iter().map(|&(t, s)| (log_curve(t, a, b) - s).powi(2)).sum();
++        if sse < best.0 {
++            best = (sse, a, b);
++        }
++    }
++    (best.1, best.2)
++}
++
++/// Judges a strain curve on the newest workouts, then refits it on all of them.
++pub fn fit_strain(workouts: &[ReferenceWorkout]) -> Attempt<StrainFit> {
++    let mut sorted: Vec<&ReferenceWorkout> = workouts.iter().collect();
++    sorted.sort_by_key(|w| w.start);
++    let pairs: Vec<(f64, f64)> = sorted
++        .iter()
++        .map(|w| (zone_trimp(w), w.strain))
++        .filter(|&(t, s)| t > 0.0 && s > 0.0 && s <= strain::MAX_STRAIN)
++        .collect();
++    let n = pairs.len();
++    if n < MIN_STRAIN_WORKOUTS {
++        return Attempt { samples: n, result: None };
++    }
++    let (train, test) = pairs.split_at(n - holdout_len(n));
++    let (a, b) = fit_log_curve(train);
++    let truth: Vec<f64> = test.iter().map(|p| p.1).collect();
++    let shipped: Vec<f64> = test
++        .iter()
++        .map(|p| strain::trimp_to_strain(p.0, strain::STRAIN_DENOMINATOR))
++        .collect();
++    let fitted: Vec<f64> = test.iter().map(|p| log_curve(p.0, a, b)).collect();
++    let verdict = judge(train.len(), &truth, &shipped, &fitted);
++
++    let mut peaks: Vec<f64> = sorted
++        .iter()
++        .filter_map(|w| w.max_hr)
++        .filter(|h| (100.0..=230.0).contains(h))
++        .collect();
++    peaks.sort_by(f64::total_cmp);
++    let max_hr = (peaks.len() >= 5).then(|| strain::percentile_pct(&peaks, 98.0).round());
++
++    let (a, b) = fit_log_curve(&pairs);
++    Attempt { samples: n, result: Some((verdict, StrainFit { a, b, max_hr })) }
++}
++
++/// Strain (0-100) from an HR series on the fitted curve, under the shipped score's data gates. The
++/// peak HR is the larger of the caller's and the one the reference workouts reached.
++pub fn strain_fitted(hr: &[HrSample], max_hr: Option<f64>, resting_hr: f64, fit: &StrainFit) -> Option<f64> {
++    let base = max_hr.unwrap_or_else(|| f64::from(strain::default_max_hr(strain::DEFAULT_AGE)));
++    let peak = fit.max_hr.map_or(base, |m| base.max(m));
++    if !strain::enough_data(hr) || peak <= resting_hr || fit.a <= 0.0 || fit.b <= 0.0 {
++        return None;
++    }
++    let reserve = peak - resting_hr;
++    let (trimp, _) = strain::interval_trimp(hr, |s| whoop_zone_weight(f64::from(s.bpm), resting_hr, reserve));
++    Some((log_curve(trimp, fit.a, fit.b) * 100.0).round() / 100.0)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    struct Rng(u64);
++    impl Rng {
++        fn unit(&mut self) -> f64 {
++            self.0 ^= self.0 << 13;
++            self.0 ^= self.0 >> 7;
++            self.0 ^= self.0 << 17;
++            (self.0 >> 11) as f64 / (1u64 << 53) as f64
++        }
++        fn normal(&mut self) -> f64 {
++            let (a, b) = (self.unit().max(1e-12), self.unit());
++            (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
++        }
++    }
++
++    /// Vital signs for `n` days, with no recovery yet.
++    fn vitals(n: usize, seed: u64) -> Vec<ReferenceDay> {
++        let mut r = Rng(seed);
++        (0..n)
++            .map(|i| ReferenceDay {
++                day: i as i64,
++                hrv: Some(55.0 + 10.0 * r.normal()),
++                rhr: Some(58.0 + 3.0 * r.normal()),
++                resp: Some(15.0 + 0.6 * r.normal()),
++                sleep_perf: Some((0.82 + 0.10 * r.normal()).clamp(0.2, 1.0)),
++                skin_temp_c: Some(33.5 + 0.4 * r.normal()),
++                strain: Some((45.0 + 18.0 * r.normal()).clamp(0.0, 100.0)),
++                recovery: Some(50.0),
++            })
++            .collect()
++    }
++
++    /// Writes a reference recovery drawn from `truth` onto every day the replay can score.
++    fn label(days: &mut [ReferenceDay], truth: &[f64; COEFFS], noise: f64, seed: u64) {
++        let xs: Vec<[f64; COEFFS]> = recovery_samples(days).iter().map(|s| s.x).collect();
++        let skipped = days.len() - xs.len();
++        let mut r = Rng(seed);
++        for (d, x) in days.iter_mut().skip(skipped).zip(xs) {
++            d.recovery = Some((100.0 * logistic(dot(truth, &x)) + noise * r.normal()).clamp(1.0, 99.0));
++        }
++    }
++
++    const PROFILES: [[f64; COEFFS]; 3] = [
++        [0.30, 1.60, 0.20, 0.05, 0.70, 0.10, 0.10],
++        [-0.40, 0.50, 1.20, 0.30, 0.20, 0.10, 0.30],
++        [0.90, 1.00, 0.60, 0.10, 1.10, 0.20, 0.05],
++    ];
++
++    #[test]
++    fn recovery_fit_recovers_each_injected_profile_and_beats_the_shipped_weights() {
++        for (p, truth) in PROFILES.iter().enumerate() {
++            let mut days = vitals(400, 11 + p as u64);
++            label(&mut days, truth, 4.0, 97);
++            let got = fit_recovery(&days);
++            let (verdict, fit) = got.result.expect("enough days");
++            assert!(verdict.accepted, "profile {p}: {verdict:?}");
++            assert!(verdict.mae_fitted < 5.0, "profile {p}: {verdict:?}");
++            assert!(verdict.mae_shipped > verdict.mae_fitted + 2.0, "profile {p}: {verdict:?}");
++            for (j, (got, want)) in fit.coef.iter().zip(truth).enumerate() {
++                assert!((got - want).abs() < 0.2, "profile {p} coefficient {j}: {got} vs {want}");
++            }
++        }
++    }
++
++    #[test]
++    fn recovery_fit_is_refused_when_the_reference_is_the_shipped_score() {
++        let mut days = vitals(400, 5);
++        let samples = recovery_samples(&days);
++        let skipped = days.len() - samples.len();
++        let mut r = Rng(31);
++        for (d, s) in days.iter_mut().skip(skipped).zip(&samples) {
++            d.recovery = Some((s.shipped + 4.0 * r.normal()).clamp(1.0, 99.0));
++        }
++        let (verdict, _) = fit_recovery(&days).result.expect("enough days");
++        assert!(!verdict.accepted, "{verdict:?}");
++    }
++
++    #[test]
++    fn recovery_fit_is_refused_on_labels_that_carry_no_signal_beyond_their_mean() {
++        let mut days = vitals(200, 8);
++        let mut r = Rng(77);
++        for d in &mut days {
++            d.recovery = Some((60.0 + 25.0 * r.normal()).clamp(1.0, 99.0));
++        }
++        let (verdict, fit) = fit_recovery(&days).result.expect("enough days");
++        // A better centre alone may be accepted; no driver may be given a large weight from noise.
++        assert!(fit.coef[1..].iter().all(|c| *c < 0.5), "{fit:?} {verdict:?}");
++    }
++
++    #[test]
++    fn a_short_history_is_not_fitted() {
++        let mut days = vitals(20, 3);
++        label(&mut days, &PROFILES[0], 2.0, 4);
++        let got = fit_recovery(&days);
++        assert!(got.result.is_none());
++        assert!(got.samples < MIN_RECOVERY_DAYS);
++    }
++
++    #[test]
++    fn fitted_score_and_rows_agree_with_each_other() {
++        let base = |mean: f64, spread: f64| Some(DriverBaseline { mean, spread });
++        let input = RecoveryInput {
++            hrv: 70.0,
++            rhr: 62.0,
++            resp: Some(15.5),
++            hrv_baseline: base(55.0, 8.0),
++            rhr_baseline: base(58.0, 2.5),
++            resp_baseline: base(15.0, 0.5),
++            sleep_perf: Some(0.7),
++            skin_temp_dev: Some(0.6),
++            hrv_baseline_usable: true,
++            recovery_index_slope: None,
++            effort_baseline: base(45.0, 12.0),
++            prior_day_effort: Some(70.0),
++        };
++        let fit = RecoveryFit { coef: PROFILES[0] };
++        let score = recovery_fitted(&input, &fit).unwrap();
++        let rows = driver_rows_fitted(&input, &fit);
++        assert_eq!(rows.len(), 6);
++        let swing: f64 = rows.iter().map(|r| r.delta_points).sum();
++        let neutral = 100.0 * logistic(fit.coef[0]);
++        assert!((swing - (score - neutral)).abs() <= 3.0, "{swing} vs {}", score - neutral);
++
++        let cold = RecoveryInput { hrv_baseline_usable: false, ..input };
++        assert_eq!(recovery_fitted(&cold, &fit), None);
++        assert!(driver_rows_fitted(&cold, &fit).is_empty());
++    }
++
++    fn workouts(n: usize, a: f64, b: f64, noise: f64, seed: u64) -> Vec<ReferenceWorkout> {
++        let mut r = Rng(seed);
++        (0..n)
++            .map(|i| {
++                let raw: [f64; 5] = std::array::from_fn(|_| r.unit());
++                let total: f64 = raw.iter().sum();
++                let mut w = ReferenceWorkout {
++                    start: i as i64 * 86_400,
++                    minutes: 10.0 + 110.0 * r.unit(),
++                    zone_pct: raw.map(|v| 100.0 * v / total),
++                    strain: 0.0,
++                    max_hr: Some(150.0 + 35.0 * r.unit()),
++                };
++                w.strain = (log_curve(zone_trimp(&w), a, b) + noise * r.normal()).clamp(0.5, 100.0);
++                w
++            })
++            .collect()
++    }
++
++    #[test]
++    fn strain_fit_recovers_each_injected_curve() {
++        for (p, (a, b)) in [(20.0, 30.0), (12.0, 3.0), (30.0, 160.0)].into_iter().enumerate() {
++            let data = workouts(200, a, b, 1.5, 21 + p as u64);
++            let (verdict, fit) = fit_strain(&data).result.expect("enough workouts");
++            assert!(verdict.accepted, "curve {p}: {verdict:?}");
++            assert!(verdict.mae_fitted < 2.0, "curve {p}: {verdict:?}");
++            for t in [30.0, 100.0, 300.0] {
++                let (want, got) = (log_curve(t, a, b), log_curve(t, fit.a, fit.b));
++                assert!((want - got).abs() < 1.5, "curve {p} at TRIMP {t}: {got} vs {want}");
++            }
++            let max_hr = fit.max_hr.expect("peaks");
++            assert!((180.0..=185.0).contains(&max_hr), "{max_hr}");
++        }
++    }
++
++    #[test]
++    fn strain_fit_is_refused_when_the_reference_is_the_shipped_curve() {
++        let mut data = workouts(200, 10.0, 1.0, 0.0, 9);
++        let mut r = Rng(13);
++        for w in &mut data {
++            let shipped = strain::trimp_to_strain(zone_trimp(w), strain::STRAIN_DENOMINATOR);
++            w.strain = (shipped + 2.0 * r.normal()).clamp(0.5, 100.0);
++        }
++        let (verdict, _) = fit_strain(&data).result.expect("enough workouts");
++        assert!(!verdict.accepted, "{verdict:?}");
++        assert!(fit_strain(&data[..10]).result.is_none());
++    }
++
++    #[test]
++    fn fitted_strain_counts_the_forty_percent_band_and_keeps_the_data_gates() {
++        let fit = StrainFit { a: 20.0, b: 30.0, max_hr: None };
++        let hr: Vec<HrSample> = (0..3600).map(|i| HrSample { ts: i, bpm: 118 }).collect();
++        // 118 bpm is 45 % of the reserve between 55 and 195.
++        let fitted = strain_fitted(&hr, Some(195.0), 55.0, &fit).unwrap();
++        assert!((fitted - log_curve(60.0, 20.0, 30.0)).abs() < 0.05, "{fitted}");
++        let shipped = strain::strain(&hr, Some(195.0), 55.0, strain::Method::Edwards, "male", strain::STRAIN_DENOMINATOR);
++        assert_eq!(shipped, Some(0.0));
++        assert_eq!(strain_fitted(&hr[..10], Some(195.0), 55.0, &fit), None);
++        // A higher observed peak widens the reserve, so the same beats count for less.
++        let peaked = StrainFit { max_hr: Some(215.0), ..fit };
++        assert!(strain_fitted(&hr, Some(195.0), 55.0, &peaked).unwrap() < fitted);
++    }
++}
+diff --git a/crates/physio-algo/src/recovery_drivers.rs b/crates/physio-algo/src/recovery_drivers.rs
+index 3ca277c..1829cdc 100644
+--- a/crates/physio-algo/src/recovery_drivers.rs
++++ b/crates/physio-algo/src/recovery_drivers.rs
+@@ -76,24 +76,24 @@ fn round_half_up(x: f64) -> f64 {
+     }
+ }
+ 
+-/// Exact Shapley shares of the Charge swing, one per term, in the order `terms` holds them: each
+-/// driver's marginal swing averaged over every order the drivers could be added in. The shares sum to
+-/// `score(all terms) − score(no terms)`. [`ROW_ORDER`] caps n at 7, so all 2^n coalitions are walked.
++/// Exact Shapley shares of the Charge swing, one per term, in the order `terms` holds them.
+ fn shapley_points(terms: &[Term], total_weight: f64) -> Vec<f64> {
+-    let n = terms.len();
+-    // v(S) for every coalition, indexed by a bitmask over `terms`. A driver outside S sits at its own
+-    // baseline (z = 0) with its weight still in the denominator.
+-    let value: Vec<f64> = (0..(1usize << n))
+-        .map(|mask| {
+-            let z: f64 = terms
+-                .iter()
+-                .enumerate()
+-                .filter(|(i, _)| mask >> i & 1 == 1)
+-                .map(|(_, t)| t.z * t.w)
+-                .sum();
+-            score_of(z / total_weight)
+-        })
+-        .collect();
++    // A driver outside the coalition sits at its own baseline (z = 0), its weight still in the denominator.
++    shapley(terms.len(), |mask| {
++        let z: f64 = terms
++            .iter()
++            .enumerate()
++            .filter(|(i, _)| mask >> i & 1 == 1)
++            .map(|(_, t)| t.z * t.w)
++            .sum();
++        score_of(z / total_weight)
++    })
++}
++
++/// Exact Shapley shares of `score(all) − score(none)` for `n` drivers, `score_with` keyed by a bitmask:
++/// each driver's marginal swing averaged over every order. [`ROW_ORDER`] caps `n` at 7.
++pub(crate) fn shapley(n: usize, score_with: impl Fn(usize) -> f64) -> Vec<f64> {
++    let value: Vec<f64> = (0..(1usize << n)).map(score_with).collect();
+     // |S|! (n − |S| − 1)! / n! — the fraction of orderings that add this driver straight after S.
+     let mut factorial = [1.0f64; ROW_ORDER.len() + 1];
+     for i in 1..=n {
+@@ -114,6 +114,26 @@ fn shapley_points(terms: &[Term], total_weight: f64) -> Vec<f64> {
+         .collect()
+ }
+ 
++/// Rows in [`ROW_ORDER`], biggest mover first, from each present driver's signed value and share.
++pub(crate) fn rows_from(drivers: &[(DriverKind, f64)], points: &[f64], skin_dev: Option<f64>) -> Vec<DriverRow> {
++    let mut rows: Vec<DriverRow> = Vec::new();
++    for kind in ROW_ORDER {
++        let Some(idx) = drivers.iter().position(|d| d.0 == kind) else { continue };
++        let verdict = match kind {
++            DriverKind::SkinTemp => skin_temp_verdict(skin_dev.unwrap_or(0.0)),
++            _ => direction(drivers[idx].1),
++        };
++        rows.push(DriverRow { kind, delta_points: round_half_up(points[idx]), verdict });
++    }
++    rows.sort_by(|a, b| {
++        b.delta_points
++            .abs()
++            .partial_cmp(&a.delta_points.abs())
++            .unwrap_or(std::cmp::Ordering::Equal)
++    });
++    rows
++}
++
+ /// A z already oriented so higher is better: positive supports recovery, negative limits it.
+ fn direction(z: f64) -> DriverVerdict {
+     if z > 0.0 {
+@@ -189,23 +209,8 @@ pub fn driver_rows(input: &RecoveryInput) -> Vec<DriverRow> {
+         return Vec::new();
+     }
+     let points = shapley_points(&terms, total_weight);
+-
+-    let mut rows: Vec<DriverRow> = Vec::new();
+-    for kind in ROW_ORDER {
+-        let Some(idx) = terms.iter().position(|t| t.kind == kind) else { continue };
+-        let verdict = match kind {
+-            DriverKind::SkinTemp => skin_temp_verdict(input.skin_temp_dev.unwrap_or(0.0)),
+-            _ => direction(terms[idx].z),
+-        };
+-        rows.push(DriverRow { kind, delta_points: round_half_up(points[idx]), verdict });
+-    }
+-    rows.sort_by(|a, b| {
+-        b.delta_points
+-            .abs()
+-            .partial_cmp(&a.delta_points.abs())
+-            .unwrap_or(std::cmp::Ordering::Equal)
+-    });
+-    rows
++    let signed: Vec<(DriverKind, f64)> = terms.iter().map(|t| (t.kind, t.z)).collect();
++    rows_from(&signed, &points, input.skin_temp_dev)
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/physio-algo/src/strain.rs b/crates/physio-algo/src/strain.rs
+index d4c16e8..0da95ac 100644
+--- a/crates/physio-algo/src/strain.rs
++++ b/crates/physio-algo/src/strain.rs
+@@ -162,6 +162,11 @@ pub fn edwards_trimp_interval(hr: &[HrSample], resting_hr: f64, hr_reserve: f64)
+ /// [`edwards_trimp_interval`] plus the provenance of the seconds it billed, so a caller can tell how
+ /// much of the load rests on bridged rather than measured time.
+ pub fn edwards_trimp_accounted(hr: &[HrSample], resting_hr: f64, hr_reserve: f64) -> (f64, GapAccounting) {
++    interval_trimp(hr, |s| zone_weight(s.bpm as f64, resting_hr, hr_reserve) as f64)
++}
++
++/// Interval-billed TRIMP with the caller's per-sample zone weight; billing as in [`edwards_trimp_interval`].
++pub(crate) fn interval_trimp(hr: &[HrSample], weight: impl Fn(&HrSample) -> f64) -> (f64, GapAccounting) {
+     let n = hr.len();
+     let mut acct = GapAccounting::default();
+     if n == 0 {
+@@ -170,7 +175,7 @@ pub fn edwards_trimp_accounted(hr: &[HrSample], resting_hr: f64, hr_reserve: f64
+     let gap = |a: usize, b: usize| (hr[a].ts - hr[b].ts).unsigned_abs() as f64;
+     let mut total = 0.0;
+     for (i, sample) in hr.iter().enumerate() {
+-        let w = zone_weight(sample.bpm as f64, resting_hr, hr_reserve) as f64;
++        let w = weight(sample);
+         let seconds = if n == 1 {
+             acct.add(LONE_SAMPLE_SECONDS, GapPosition::Trailing);
+             LONE_SAMPLE_SECONDS
+@@ -236,6 +241,19 @@ pub fn fit_strain_denominator(pairs: &[(f64, f64)]) -> Result<f64, StrainError>
+     Ok((MAX_STRAIN * sum_xx / sum_xy).exp())
+ }
+ 
++/// Whether an HR series is long enough to score: many samples, or fewer spanning enough time.
++pub(crate) fn enough_data(hr: &[HrSample]) -> bool {
++    if hr.len() >= MIN_READINGS {
++        return true;
++    }
++    if hr.len() < MIN_SPARSE_READINGS {
++        return false;
++    }
++    let max = hr.iter().map(|s| s.ts).max().unwrap_or(0);
++    let min = hr.iter().map(|s| s.ts).min().unwrap_or(0);
++    max - min >= MIN_SPAN_SECONDS
++}
++
+ /// Cardiovascular Effort (0–100) from an HR series, or `None` when there isn't enough data
+ /// (fewer than [`MIN_READINGS`] samples AND under [`MIN_SPAN_SECONDS`] of coverage) or HRR ≤ 0.
+ pub fn strain(
+@@ -247,16 +265,7 @@ pub fn strain(
+     denominator: f64,
+ ) -> Option<f64> {
+     let eff_max = max_hr.unwrap_or_else(|| default_max_hr(DEFAULT_AGE) as f64);
+-    let enough_data = if hr.len() >= MIN_READINGS {
+-        true
+-    } else if hr.len() >= MIN_SPARSE_READINGS {
+-        let max = hr.iter().map(|s| s.ts).max().unwrap_or(0);
+-        let min = hr.iter().map(|s| s.ts).min().unwrap_or(0);
+-        max - min >= MIN_SPAN_SECONDS
+-    } else {
+-        false
+-    };
+-    if !enough_data || eff_max <= resting_hr {
++    if !enough_data(hr) || eff_max <= resting_hr {
+         return None;
+     }
+ 
+diff --git a/crates/whoop-ffi/src/lib.rs b/crates/whoop-ffi/src/lib.rs
+index 73db242..58f69a1 100644
+--- a/crates/whoop-ffi/src/lib.rs
++++ b/crates/whoop-ffi/src/lib.rs
+@@ -51,6 +51,8 @@ mod device_api;
+ pub use device_api::*;
+ mod pack_api;
+ pub use pack_api::*;
++mod personal_api;
++pub use personal_api::*;
+ 
+ #[cfg(test)]
+ mod tests {
+diff --git a/crates/whoop-ffi/src/personal_api.rs b/crates/whoop-ffi/src/personal_api.rs
+new file mode 100644
+index 0000000..0f9feff
+--- /dev/null
++++ b/crates/whoop-ffi/src/personal_api.rs
+@@ -0,0 +1,153 @@
++//! The wearer's own fit of recovery and strain to their WHOOP export, and the two scores read from it.
++
++use physio_algo::personal_fit;
++
++use crate::*;
++
++/// One export day. `day` counts calendar days; `strain` and `recovery` are 0-100.
++#[derive(uniffi::Record)]
++pub struct ReferenceDayInfo {
++    pub day: i64,
++    pub hrv: Option<f64>,
++    pub rhr: Option<f64>,
++    pub resp: Option<f64>,
++    pub sleep_perf: Option<f64>,
++    pub skin_temp_c: Option<f64>,
++    pub strain: Option<f64>,
++    pub recovery: Option<f64>,
++}
++
++/// One logged workout: start (unix s), length, percent in zones 1-5, and its 0-100 strain.
++#[derive(uniffi::Record)]
++pub struct ReferenceWorkoutInfo {
++    pub start: i64,
++    pub minutes: f64,
++    pub zone1_pct: f64,
++    pub zone2_pct: f64,
++    pub zone3_pct: f64,
++    pub zone4_pct: f64,
++    pub zone5_pct: f64,
++    pub strain: f64,
++    pub max_hr: Option<f64>,
++}
++
++/// The seven fitted recovery coefficients, intercept first.
++#[derive(uniffi::Record)]
++pub struct RecoveryFitInfo {
++    pub coefficients: Vec<f64>,
++}
++
++#[derive(uniffi::Record)]
++pub struct StrainFitInfo {
++    pub a: f64,
++    pub b: f64,
++    pub max_hr: Option<f64>,
++}
++
++/// Held-out error against WHOOP, shipped formula against the fit, in 0-100 points.
++#[derive(uniffi::Record)]
++pub struct HoldoutInfo {
++    pub train: u32,
++    pub test: u32,
++    pub mae_standard: f64,
++    pub mae_fitted: f64,
++    pub accepted: bool,
++}
++
++#[derive(uniffi::Record)]
++pub struct PersonalFitInfo {
++    pub recovery_days: u32,
++    pub recovery_days_needed: u32,
++    pub recovery_holdout: Option<HoldoutInfo>,
++    pub recovery_fit: Option<RecoveryFitInfo>,
++    pub strain_workouts: u32,
++    pub strain_workouts_needed: u32,
++    pub strain_holdout: Option<HoldoutInfo>,
++    pub strain_fit: Option<StrainFitInfo>,
++}
++
++impl From<personal_fit::Holdout> for HoldoutInfo {
++    fn from(h: personal_fit::Holdout) -> Self {
++        HoldoutInfo {
++            train: h.train as u32,
++            test: h.test as u32,
++            mae_standard: h.mae_shipped,
++            mae_fitted: h.mae_fitted,
++            accepted: h.accepted,
++        }
++    }
++}
++
++fn recovery_fit(info: &RecoveryFitInfo) -> Option<personal_fit::RecoveryFit> {
++    let coef = <[f64; 7]>::try_from(info.coefficients.as_slice()).ok()?;
++    coef.iter().all(|c| c.is_finite()).then_some(personal_fit::RecoveryFit { coef })
++}
++
++/// Fits both scores to the export and judges each on its newest samples; fits come back even when
++/// refused, with `accepted` false.
++#[uniffi::export]
++pub fn fit_personal(days: Vec<ReferenceDayInfo>, workouts: Vec<ReferenceWorkoutInfo>) -> PersonalFitInfo {
++    let days: Vec<personal_fit::ReferenceDay> = days
++        .into_iter()
++        .map(|d| personal_fit::ReferenceDay {
++            day: d.day,
++            hrv: d.hrv,
++            rhr: d.rhr,
++            resp: d.resp,
++            sleep_perf: d.sleep_perf,
++            skin_temp_c: d.skin_temp_c,
++            strain: d.strain,
++            recovery: d.recovery,
++        })
++        .collect();
++    let workouts: Vec<personal_fit::ReferenceWorkout> = workouts
++        .into_iter()
++        .map(|w| personal_fit::ReferenceWorkout {
++            start: w.start,
++            minutes: w.minutes,
++            zone_pct: [w.zone1_pct, w.zone2_pct, w.zone3_pct, w.zone4_pct, w.zone5_pct],
++            strain: w.strain,
++            max_hr: w.max_hr,
++        })
++        .collect();
++    let recovery = personal_fit::fit_recovery(&days);
++    let strain = personal_fit::fit_strain(&workouts);
++    PersonalFitInfo {
++        recovery_days: recovery.samples as u32,
++        recovery_days_needed: personal_fit::MIN_RECOVERY_DAYS as u32,
++        recovery_holdout: recovery.result.map(|(h, _)| h.into()),
++        recovery_fit: recovery.result.map(|(_, f)| RecoveryFitInfo { coefficients: f.coef.to_vec() }),
++        strain_workouts: strain.samples as u32,
++        strain_workouts_needed: personal_fit::MIN_STRAIN_WORKOUTS as u32,
++        strain_holdout: strain.result.map(|(h, _)| h.into()),
++        strain_fit: strain.result.map(|(_, f)| StrainFitInfo { a: f.a, b: f.b, max_hr: f.max_hr }),
++    }
++}
++
++/// [`recovery_score`] under the wearer's fit. `None` on a cold HRV baseline or a malformed fit.
++#[uniffi::export]
++pub fn recovery_score_fitted(d: RecoveryDrivers, fit: RecoveryFitInfo) -> Option<f64> {
++    personal_fit::recovery_fitted(&d.into(), &recovery_fit(&fit)?)
++}
++
++/// [`recovery_driver_rows`] for the fitted score.
++#[uniffi::export]
++pub fn recovery_driver_rows_fitted(d: RecoveryDrivers, fit: RecoveryFitInfo) -> Vec<DriverRow> {
++    let Some(fit) = recovery_fit(&fit) else { return Vec::new() };
++    personal_fit::driver_rows_fitted(&d.into(), &fit)
++        .into_iter()
++        .map(|r| DriverRow { kind: r.kind.into(), delta_points: r.delta_points, verdict: r.verdict.into() })
++        .collect()
++}
++
++/// [`strain_score`] on the wearer's fitted curve, with WHOOP's zone edges.
++#[uniffi::export]
++pub fn strain_score_fitted(
++    hr: Vec<HrTick>,
++    max_hr: Option<f64>,
++    resting_hr: f64,
++    fit: StrainFitInfo,
++) -> Option<f64> {
++    let fit = personal_fit::StrainFit { a: fit.a, b: fit.b, max_hr: fit.max_hr };
++    personal_fit::strain_fitted(&to_hr(hr), max_hr, resting_hr, &fit)
++}

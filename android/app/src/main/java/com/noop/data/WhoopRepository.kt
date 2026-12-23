@@ -707,7 +707,7 @@ class WhoopRepository(private val dao: WhoopDao) {
             // and let StrainScorer return null on a still-too-thin window (never a fabricated number).
             val filledStrain = if (needsStrainFill && strainMaxHR != null) {
                 val samples = hrSamplesUnion(row.startTs, row.endTs, 8000)
-                com.noop.analytics.StrainScorer.strain(samples, maxHR = strainMaxHR, sex = strainSex)
+                com.noop.analytics.StrainScorer.workoutStrain(samples, maxHR = strainMaxHR, sex = strainSex)
             } else null
             if (strapNative) {
                 // True mean / peak of the very samples the graph + zones + effort use; FILL a null Effort

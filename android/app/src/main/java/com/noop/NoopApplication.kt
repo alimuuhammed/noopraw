@@ -2,6 +2,7 @@ package com.noop
 
 import android.app.Application
 import android.util.Log
+import com.noop.analytics.PersonalFit
 import com.noop.analytics.RustSleepStager
 import com.noop.ble.LiveSources
 import com.noop.ble.SourceCoordinator
@@ -56,6 +57,7 @@ class NoopApplication : Application() {
             }
         }, "noop-rr-fill-backfill").start()
         RustSleepStager.engineProvider = { NoopPrefs.sleepEngine(this) }
+        PersonalFit.load(this)
         // #2556: the stale-battery warning needs a wake that does NOT depend on the BLE link, because the
         // case it exists for is a strap that stopped talking. KEEP, so this is a no-op once scheduled.
         com.noop.notif.StaleBatteryWorker.ensureScheduled(this)

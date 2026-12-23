@@ -13,6 +13,7 @@ import com.noop.analytics.HrZones
 import com.noop.analytics.IllnessSignalEngine
 import com.noop.analytics.IllnessWatch
 import com.noop.analytics.IntelligenceEngine
+import com.noop.analytics.PersonalFit
 import com.noop.analytics.RestingHrRebase
 import com.noop.analytics.V5HealthSignals
 import com.noop.analytics.RegistryDayOwnerSource
@@ -1173,7 +1174,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // `w.peakHr` can exceed every sample: a repeated second's higher reading is folded into it, not recorded.
         val peak = if (samples.isNotEmpty()) maxOf(samples.maxOf { it.bpm }, w.peakHr) else null
         val strain = if (samples.size >= 2)
-            StrainScorer.strain(samples, maxHR = profileStore.hrMax.toDouble(), sex = profileStore.sex) else null
+            StrainScorer.workoutStrain(samples, maxHR = profileStore.hrMax.toDouble(), sex = profileStore.sex) else null
         // Estimate calories from the captured HR window (same Keytel/Harris–Benedict model the
         // auto-detector uses) so a manual session shows energy too, not just duration/strain.
         val energyKcal = if (samples.size >= 2)
@@ -1235,7 +1236,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val s = w.samples + HrSample(deviceId = deviceId, ts = ts, bpm = bpm)
-        val strain = StrainScorer.strain(s, maxHR = profileStore.hrMax.toDouble(), sex = profileStore.sex) ?: 0.0
+        val strain = StrainScorer.workoutStrain(s, maxHR = profileStore.hrMax.toDouble(), sex = profileStore.sex) ?: 0.0
         val updated = w.copy(
             samples = s, avgHr = s.sumOf { it.bpm } / s.size, peakHr = maxOf(w.peakHr, bpm), liveStrain = strain,
         )
@@ -1325,6 +1326,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Dismiss a detected nap: drop it AND remember the window so a re-detect can't re-queue it. */
     fun dismissDetectedNap(candidate: com.noop.analytics.NapCandidate): List<com.noop.analytics.NapCandidate> =
         com.noop.data.NapStore.dismiss(appContext, com.noop.data.NapStore.idFor(candidate))
+
+    /** Turns the WHOOP-history fit on or off and rescores the recent days under it. */
+    fun setPersonalFit(on: Boolean) {
+        PersonalFit.setEnabled(appContext, on)
+        rescoreForPersonalFit()
+    }
+
+    /** Re-scores the recent days after a fit run, so an already-enabled fit takes effect at once. */
+    fun rescoreForPersonalFit() {
+        viewModelScope.launch { rescoreAfterEdit() }
+    }
 
     /**
      * Re-score recent days right after an edit that changes them (a sleep edit / delete / add-nap, or a
