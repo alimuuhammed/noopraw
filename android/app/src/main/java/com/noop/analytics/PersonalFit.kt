@@ -90,12 +90,12 @@ object PersonalFit {
         NoopPrefs.of(context).getString(KEY_RESULT, null)?.let { runCatching { decode(it) }.getOrNull() }
 
     /** Fits both scores to the imported history and stores the outcome. */
-    suspend fun calibrate(context: Context, repo: WhoopRepository): Result {
+    suspend fun calibrate(context: Context, repo: WhoopRepository, onDay: (Int) -> Unit = {}): Result {
         val days = repo.days(IMPORTED)
         val workouts = repo.workouts(IMPORTED, 0L, System.currentTimeMillis() / 1000L)
         val result = withContext(Dispatchers.Default) {
             val scores = fit(referenceDays(days), referenceWorkouts(workouts))
-            matchDays(scores, strapDays(context, repo), referenceStrain(days))
+            matchDays(scores, strapDays(context, repo, onDay), referenceStrain(days))
         }
         NoopPrefs.of(context).edit().putString(KEY_RESULT, encode(result)).apply()
         apply(result, enabled(context))
@@ -112,7 +112,7 @@ object PersonalFit {
     internal fun referenceStrain(days: List<DailyMetric>): List<Double> =
         days.filter { it.strain != null }.sortedBy { it.day }.takeLast(REFERENCE_DAYS).mapNotNull { it.strain }
 
-    private suspend fun strapDays(context: Context, repo: WhoopRepository): List<StrapDay> {
+    private suspend fun strapDays(context: Context, repo: WhoopRepository, onDay: (Int) -> Unit): List<StrapDay> {
         val profile = ProfileStore.from(context)
         val maxHr = profile.hrMaxOverride.takeIf { it > 0 }?.toDouble()
             ?: if (profile.age > 0) StrainScorer.tanakaHRmax(profile.ageYears) else null
@@ -121,6 +121,7 @@ object PersonalFit {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         return (1..WINDOW_DAYS).mapNotNull { back ->
+            onDay(back)
             val date = today.minusDays(back.toLong())
             val start = date.atStartOfDay(zone).toEpochSecond()
             val end = date.plusDays(1).atStartOfDay(zone).toEpochSecond() - 1

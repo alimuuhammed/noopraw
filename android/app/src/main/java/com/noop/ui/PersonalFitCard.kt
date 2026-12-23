@@ -12,28 +12,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.analytics.PersonalFit
 import com.noop.ui.icons.Tune
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** Opt-in calibration of Recovery and Strain to the imported WHOOP history, shown under Data Sources. */
 @Composable
 internal fun PersonalFitCard(vm: AppViewModel, hasHistory: Boolean) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var result by remember { mutableStateOf(PersonalFit.saved(context)) }
+    val calibration by vm.personalFitRun.collectAsStateWithLifecycle()
+    val saved = remember(calibration.result) { PersonalFit.saved(context) }
+    val result = calibration.result ?: saved
     var enabled by remember { mutableStateOf(PersonalFit.enabled(context)) }
-    var running by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
     val strainFactor = effortDisplayFactor(UnitPrefs.effortScale(context))
 
     SourceCard(
@@ -48,26 +45,23 @@ internal fun PersonalFitCard(vm: AppViewModel, hasHistory: Boolean) {
             FitLine(fitSummary("Workout Strain", r.strain, strainFactor, unit = "workouts"), r.strain.accepted)
             r.day?.let { FitLine(daySummary(it, strainFactor), it.accepted) }
         }
-        error?.let { Text(it, style = NoopType.footnote, color = Palette.statusCritical) }
+        calibration.error?.let { Text(it, style = NoopType.footnote, color = Palette.statusCritical) }
         BackupButton(
-            label = if (running) "Calibrating…" else "Calibrate from my history",
+            label = when {
+                !calibration.running -> "Calibrate from my history"
+                calibration.daysRead == 0 -> "Calibrating…"
+                else -> "Calibrating… day ${calibration.daysRead} of ${PersonalFit.WINDOW_DAYS}"
+            },
             icon = Icons.Filled.Tune,
-            enabled = hasHistory && !running,
+            enabled = hasHistory && !calibration.running,
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            running = true
-            error = null
-            scope.launch {
-                try {
-                    result = PersonalFit.calibrate(context, vm.repo)
-                    if (enabled) vm.rescoreForPersonalFit()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    error = "Calibration failed: ${e.message}"
-                }
-                running = false
-            }
+        ) { vm.calibratePersonalFit() }
+        if (calibration.running) {
+            Text(
+                "This takes a few minutes. You can leave this screen.",
+                style = NoopType.footnote,
+                color = Palette.textTertiary,
+            )
         }
         if (!hasHistory) {
             Text("Import your WHOOP export above first.", style = NoopType.footnote, color = Palette.textTertiary)

@@ -158,7 +158,8 @@ fun DevicesScreen(
         // Sync now — the strap-history sync control (moved out of Health; it belongs with the devices).
         item { SyncStatusSection(vm = viewModel, onSyncNow = { viewModel.syncNow() }) }
 
-        if (activeDevices.any { SourceCoordinator.isWhoop(it) }) {
+        // Shown with no listed strap too: one that streams into the import dataset has no row here.
+        if (activeDevices.isEmpty() || activeDevices.any { SourceCoordinator.isWhoop(it) }) {
             item {
                 BroadcastHrCard(
                     status = live.broadcastHr,

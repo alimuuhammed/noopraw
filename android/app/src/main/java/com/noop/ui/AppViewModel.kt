@@ -1336,6 +1336,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rescoreForPersonalFit()
     }
 
+    /** A calibration in progress or just finished. */
+    data class PersonalFitRun(
+        val running: Boolean = false,
+        val daysRead: Int = 0,
+        val result: PersonalFit.Result? = null,
+        val error: String? = null,
+    )
+
+    private val _personalFitRun = MutableStateFlow(PersonalFitRun())
+    val personalFitRun: StateFlow<PersonalFitRun> = _personalFitRun.asStateFlow()
+
+    /** Fits the scores to the imported history. Runs here so leaving the screen does not cancel it. */
+    fun calibratePersonalFit() {
+        if (_personalFitRun.value.running) return
+        _personalFitRun.value = PersonalFitRun(running = true)
+        viewModelScope.launch {
+            _personalFitRun.value = try {
+                val result = PersonalFit.calibrate(appContext, repository) { read ->
+                    _personalFitRun.value = PersonalFitRun(running = true, daysRead = read)
+                }
+                if (PersonalFit.enabled(appContext)) rescoreForPersonalFit()
+                PersonalFitRun(result = result)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PersonalFitRun(error = "Calibration failed: ${e.message}")
+            }
+        }
+    }
+
     /** Re-scores the strap days a fit covers, so an already-enabled fit takes effect at once. */
     fun rescoreForPersonalFit() {
         viewModelScope.launch { rescoreAfterEdit(maxDays = PersonalFit.WINDOW_DAYS) }
