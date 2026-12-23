@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.whoop_ffi.CalorieFitInfo
+import uniffi.whoop_ffi.CalorieWorkoutInfo
 import uniffi.whoop_ffi.DayStrainFitInfo
 import uniffi.whoop_ffi.RecoveryFitInfo
 import uniffi.whoop_ffi.ReferenceDayInfo
@@ -19,7 +21,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /*
- * PersonalFit.kt — the wearer's opt-in fit of recovery and strain to their imported WHOOP history.
+ * PersonalFit.kt — the wearer's opt-in fit of recovery, strain and calories to their imported WHOOP history.
  * whoop-rs fits and scores; this gathers the samples, keeps the result and hands the fits to RustScores.
  */
 object PersonalFit {
@@ -43,6 +45,10 @@ object PersonalFit {
 
     @Volatile
     var dayStrain: DayStrainFitInfo? = null
+        private set
+
+    @Volatile
+    var calories: CalorieFitInfo? = null
         private set
 
     /** Held-out mean error against WHOOP, in 0-100 points. */
@@ -70,8 +76,12 @@ object PersonalFit {
         val strainFit: StrainFitInfo?,
         val day: DayOutcome? = null,
         val dayFit: DayStrainFitInfo? = null,
+        /** Held-out error in kcal per workout. */
+        val calories: Outcome? = null,
+        val calorieFit: CalorieFitInfo? = null,
     ) {
-        val anyAccepted: Boolean get() = recovery.accepted || strain.accepted || day?.accepted == true
+        val anyAccepted: Boolean
+            get() = recovery.accepted || strain.accepted || day?.accepted == true || calories?.accepted == true
     }
 
     /** One well-worn strap day: its load and its standard score. */
@@ -89,13 +99,14 @@ object PersonalFit {
     fun saved(context: Context): Result? =
         NoopPrefs.of(context).getString(KEY_RESULT, null)?.let { runCatching { decode(it) }.getOrNull() }
 
-    /** Fits both scores to the imported history and stores the outcome. */
+    /** Fits the scores to the imported history and stores the outcome. */
     suspend fun calibrate(context: Context, repo: WhoopRepository, onDay: (Int) -> Unit = {}): Result {
         val days = repo.days(IMPORTED)
         val workouts = repo.workouts(IMPORTED, 0L, System.currentTimeMillis() / 1000L)
         val result = withContext(Dispatchers.Default) {
             val scores = fit(referenceDays(days), referenceWorkouts(workouts))
-            matchDays(scores, strapDays(context, repo, onDay), referenceStrain(days))
+            val withCalories = matchCalories(context, scores, days, referenceCalories(workouts))
+            matchDays(withCalories, strapDays(context, repo, onDay), referenceStrain(days))
         }
         NoopPrefs.of(context).edit().putString(KEY_RESULT, encode(result)).apply()
         apply(result, enabled(context))
@@ -106,6 +117,7 @@ object PersonalFit {
         recovery = result?.takeIf { on && it.recovery.accepted }?.recoveryFit
         strain = result?.takeIf { on && it.strain.accepted }?.strainFit
         dayStrain = result?.takeIf { on && it.day?.accepted == true }?.dayFit
+        calories = result?.takeIf { on && it.calories?.accepted == true }?.calorieFit
     }
 
     /** The newest export days that carry WHOOP's day strain. */
@@ -134,6 +146,48 @@ object PersonalFit {
             ) ?: return@mapNotNull null
             StrapDay(load, standard)
         }
+    }
+
+    private fun matchCalories(
+        context: Context,
+        scores: Result,
+        days: List<DailyMetric>,
+        workouts: List<CalorieWorkoutInfo>,
+    ): Result {
+        val profile = ProfileStore.from(context)
+        val resting = days.mapNotNull { it.restingHr }.sorted()
+        return fitCalories(
+            scores, workouts, profile.weightKg, profile.heightCm, profile.age.toDouble(), profile.sex,
+            profile.hrMax.toDouble(), resting.getOrNull(resting.size / 2)?.toDouble() ?: StrainScorer.defaultRestingHR,
+        )
+    }
+
+    internal fun fitCalories(
+        scores: Result,
+        workouts: List<CalorieWorkoutInfo>,
+        weightKg: Double,
+        heightCm: Double,
+        age: Double,
+        sex: String,
+        hrMax: Double,
+        restingHr: Double,
+    ): Result {
+        val info = uniffi.whoop_ffi.fitCalories(workouts, weightKg, heightCm, age, sex, hrMax, restingHr)
+        val holdout = info.holdout?.let { Holdout(it.test.toInt(), it.maeStandard, it.maeFitted, it.accepted) }
+        return scores.copy(
+            calories = Outcome(info.workouts.toInt(), info.workoutsNeeded.toInt(), holdout),
+            calorieFit = info.fit,
+        )
+    }
+
+    /** Imported workouts that carry WHOOP's energy and an average heart rate. */
+    internal fun referenceCalories(rows: List<WorkoutRow>): List<CalorieWorkoutInfo> = rows.mapNotNull { w ->
+        if (w.source != IMPORTED) return@mapNotNull null
+        val kcal = w.energyKcal ?: return@mapNotNull null
+        val avgHr = w.avgHr ?: return@mapNotNull null
+        val seconds = w.durationS ?: (w.endTs - w.startTs).toDouble()
+        if (seconds <= 0.0) return@mapNotNull null
+        CalorieWorkoutInfo(start = w.startTs, minutes = seconds / 60.0, avgHr = avgHr.toDouble(), kcal = kcal)
     }
 
     private fun matchDays(scores: Result, strap: List<StrapDay>, export: List<Double>): Result {
@@ -221,6 +275,10 @@ object PersonalFit {
             r.dayFit?.let { day.put("a", it.a).put("b", it.b) }
             json.put("day", day)
         }
+        r.calories?.let { json.put("calories", outcome(it)) }
+        r.calorieFit?.let { f ->
+            json.put("calorieBpm", JSONArray(f.bpm)).put("calorieKcal", JSONArray(f.kcalPerHour))
+        }
         return json.toString()
     }
 
@@ -236,6 +294,9 @@ object PersonalFit {
             },
         )
         val coefficients = json.optJSONArray("coefficients")
+        val calorieBpm = json.optJSONArray("calorieBpm")
+        val calorieKcal = json.optJSONArray("calorieKcal")
+        fun JSONArray.doubles() = List(length()) { getDouble(it) }
         val day = json.optJSONObject("day")
         fun JSONObject.doubleOrNull(key: String) = if (has(key)) getDouble(key) else null
         return Result(
@@ -247,6 +308,12 @@ object PersonalFit {
                 )
             },
             dayFit = day?.takeIf { it.has("a") }?.let { DayStrainFitInfo(it.getDouble("a"), it.getDouble("b")) },
+            calories = json.optJSONObject("calories")?.let(::outcome),
+            calorieFit = if (calorieBpm != null && calorieKcal != null) {
+                CalorieFitInfo(calorieBpm.doubles(), calorieKcal.doubles())
+            } else {
+                null
+            },
             recovery = outcome(json.getJSONObject("recovery")),
             strain = outcome(json.getJSONObject("strain")),
             recoveryFit = coefficients?.let { a -> RecoveryFitInfo(List(a.length()) { a.getDouble(it) }) },

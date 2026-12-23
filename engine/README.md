@@ -1,8 +1,8 @@
 # Engine patch
 
 The app's calculations live in [whoop-rs](https://github.com/tanarchytan/whoop-rs) (PolyForm Noncommercial
-1.0.0). `personal-fit.patch` adds, on top of commit `69eebfc`, the opt-in fit of recovery and strain to the
-wearer's imported WHOOP export, and a cleanup of detected sleep. CI applies it and rebuilds the native
+1.0.0). `personal-fit.patch` adds, on top of commit `69eebfc`, the opt-in fit of recovery, strain and calories
+to the wearer's imported WHOOP export, and a cleanup of detected sleep. CI applies it and rebuilds the native
 libraries and Kotlin bindings.
 
 Build by hand:
@@ -34,4 +34,8 @@ Applied after staging, to every newly analysed night:
 - Recovery and workout strain are trained on the older samples and judged on the newest 30 %. Each is offered
   only when the mean error against WHOOP drops by at least 1 point (0-100) and by more than its standard error.
 - Needs 30 scored days for recovery and 20 workouts with zone percentages for strain.
+- Calories: kcal per hour against heart rate, from the newest 200 workouts (time-weighted 10 bpm bands, never
+  falling, anchored at the Harris-Benedict resting rate at 60 bpm). Judged like the other two, offered only when
+  the mean miss drops by at least 10 kcal per workout. Days and workouts are billed second by second on it.
+  Needs 20 workouts with energy and average heart rate. Daily totals are not checked against WHOOP.
 - WHOOP's numbers are the reference, not a physiological ground truth.

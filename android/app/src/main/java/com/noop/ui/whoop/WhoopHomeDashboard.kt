@@ -139,7 +139,7 @@ private fun dashboardValue(card: DashboardCard, s: WhoopHomeState): String {
                 ?: s.estimatedSteps?.let { strainCountText(it.toDouble()) }
                 ?: NO_DATA
         }
-        DashboardCard.CALORIES -> withUnit(card, s.activeKcal?.let { strainCountText(it) })
+        DashboardCard.CALORIES -> withUnit(card, s.energyKcal?.let { strainCountText(it) })
         // Stress is baseline-relative: before the baseline seeds there is no number, and the band word
         // WHOOP prints beside it is decided by a Kotlin threshold, so only the score is shown.
         DashboardCard.STRESS -> s.stress?.let { oneDecimal(it) } ?: STRESS_CALIBRATING

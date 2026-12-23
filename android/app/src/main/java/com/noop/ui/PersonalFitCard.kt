@@ -36,14 +36,15 @@ internal fun PersonalFitCard(vm: AppViewModel, hasHistory: Boolean) {
     SourceCard(
         title = "Match my WHOOP (experimental)",
         icon = Icons.Filled.Tune,
-        subtitle = "Learns Recovery and Strain from your imported WHOOP history. Recovery and workouts are checked " +
-            "on your newest entries. Daily Strain spreads your days like your WHOOP days, so it cannot be " +
-            "checked day by day.",
+        subtitle = "Learns Recovery, Strain and Calories from your imported WHOOP history. Recovery and workouts " +
+            "are checked on your newest entries. Daily Strain spreads your days like your WHOOP days, so it " +
+            "cannot be checked day by day.",
     ) {
         result?.let { r ->
             FitLine(fitSummary("Recovery", r.recovery, scale = 1.0, unit = "days"), r.recovery.accepted)
             FitLine(fitSummary("Workout Strain", r.strain, strainFactor, unit = "workouts"), r.strain.accepted)
             r.day?.let { FitLine(daySummary(it, strainFactor), it.accepted) }
+            r.calories?.let { FitLine(calorieSummary(it), it.accepted) }
         }
         calibration.error?.let { Text(it, style = NoopType.footnote, color = Palette.statusCritical) }
         BackupButton(
@@ -113,6 +114,17 @@ internal fun fitSummary(name: String, outcome: PersonalFit.Outcome, scale: Doubl
     val fitted = String.format(Locale.US, "%.1f", held.maeFitted * scale)
     val verdict = if (held.accepted) "closer" else "standard kept"
     return "$name: $verdict. Average miss $standard standard, $fitted calibrated (newest ${held.test} $unit)."
+}
+
+/** The calorie verdict, in kcal per workout. */
+internal fun calorieSummary(outcome: PersonalFit.Outcome): String {
+    val held = outcome.holdout
+        ?: return "Workout Calories: needs ${outcome.needed} workouts with WHOOP calories, found ${outcome.samples}."
+    val standard = String.format(Locale.US, "%.0f", held.maeStandard)
+    val fitted = String.format(Locale.US, "%.0f", held.maeFitted)
+    val verdict = if (held.accepted) "closer" else "standard kept"
+    return "Workout Calories: $verdict. Average miss $standard kcal standard, $fitted calibrated " +
+        "(newest ${held.test} workouts)."
 }
 
 /** The daily match's verdict: what a typical day reads on WHOOP, calibrated and standard. */

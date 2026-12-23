@@ -1,9 +1,12 @@
 package com.noop.analytics
 
 import com.noop.data.DailyMetric
+import com.noop.data.HrSample
 import com.noop.data.WorkoutRow
+import com.noop.ui.calorieSummary
 import com.noop.ui.daySummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -56,11 +59,62 @@ class PersonalFitTest {
         assertTrue("strain: ${result.strain}", result.strain.accepted)
     }
 
+    private fun energyWorkouts() = (0 until 60).map { i ->
+        val avg = 90 + (i * 23 % 60)
+        val minutes = 20 + (i * 19 % 50)
+        val perHour = 90.0 + 0.09 * (avg - 60.0) * (avg - 60.0)
+        val start = 1_000_000L + i * 86_400L
+        WorkoutRow(
+            deviceId = "my-whoop",
+            startTs = start,
+            endTs = start + minutes * 60L,
+            sport = "Running",
+            source = "my-whoop",
+            durationS = minutes * 60.0,
+            avgHr = avg,
+            energyKcal = perHour * minutes / 60.0,
+        )
+    }
+
+    @Test
+    fun importedEnergyIsFittedAndBeatsTheStandardFormula() {
+        val result = PersonalFit.fitCalories(
+            PersonalFit.fit(emptyList(), emptyList()), PersonalFit.referenceCalories(energyWorkouts()),
+            80.0, 178.0, 35.0, "male", 185.0, 60.0,
+        )
+
+        assertEquals(60, result.calories?.samples)
+        assertTrue("calories: ${result.calories}", result.calories?.accepted == true)
+        assertTrue(result.anyAccepted)
+    }
+
+    @Test
+    fun theCalorieVerdictIsInKcalPerWorkout() {
+        val outcome = PersonalFit.Outcome(60, 20, PersonalFit.Holdout(18, 120.4, 8.6, accepted = true))
+
+        assertEquals(
+            "Workout Calories: closer. Average miss 120 kcal standard, 9 calibrated (newest 18 workouts).",
+            calorieSummary(outcome),
+        )
+    }
+
+    @Test
+    fun onlyAClearOvershootOverAWellCoveredSessionIsRewritten() {
+        val samples = (0 until 600 step 10).map { HrSample(deviceId = "my-whoop", ts = it.toLong(), bpm = 100) }
+
+        assertTrue(ManualWorkoutRescore.covers(samples, 0, 600))
+        assertFalse(ManualWorkoutRescore.covers(samples.take(20), 0, 600))
+        assertTrue(ManualWorkoutRescore.overshoots(300.0, 100.0))
+        assertFalse(ManualWorkoutRescore.overshoots(140.0, 100.0))
+        assertFalse(ManualWorkoutRescore.overshoots(300.0, 0.0))
+    }
+
     @Test
     fun workoutsFromOtherSourcesAreNotUsedAsReferences() {
         val manual = workouts().map { it.copy(source = "manual") }
 
         assertTrue(PersonalFit.referenceWorkouts(manual).isEmpty())
+        assertTrue(PersonalFit.referenceCalories(energyWorkouts().map { it.copy(source = "manual") }).isEmpty())
     }
 
     @Test

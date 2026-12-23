@@ -1198,6 +1198,32 @@ object IntelligenceEngine {
     )
 
     /**
+     * Replaces manual-workout energy that the standard formula overshot with the wearer's calibrated
+     * figure. Only a row half as much again over it, with heart rate across the session, is rewritten.
+     */
+    internal suspend fun recalibrateManualCalories(
+        repo: WhoopRepository,
+        profile: UserProfile,
+        deviceId: String,
+        sinceSeconds: Long,
+        nowSeconds: Long,
+    ) {
+        if (PersonalFit.calories == null) return
+        val rows = (listOf(deviceId, WhoopRepository.WHOOP_SOURCE) + repo.importedSourceIds()).distinct()
+            .flatMap { repo.workouts(it, sinceSeconds, nowSeconds) }
+        val updated = ArrayList<WorkoutRow>()
+        for (row in rows) {
+            val stored = row.energyKcal ?: continue
+            if (row.source != "manual" || row.avgHr == null) continue
+            val samples = repo.hrSamplesUnion(row.startTs, row.endTs, 20_000)
+            if (!ManualWorkoutRescore.covers(samples, row.startTs, row.endTs)) continue
+            val fitted = Calories.estimateBoutCalories(samples, profile, null, null).first
+            if (ManualWorkoutRescore.overshoots(stored, fitted)) updated.add(row.copy(energyKcal = fitted))
+        }
+        if (updated.isNotEmpty()) repo.upsertWorkouts(updated)
+    }
+
+    /**
      * Re-scores under-sampled manual workouts. Conservative and idempotent: only `manual` rows that
      * look under-scored (negligible calories), and only when the recompute from denser HR is a genuine
      * improvement, so a well-scored workout is never touched. Reads manual rows and HR across the registry scope.

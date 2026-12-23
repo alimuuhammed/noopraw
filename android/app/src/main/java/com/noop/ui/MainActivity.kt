@@ -738,9 +738,9 @@ object NoopPrefs {
         of(context).edit().putBoolean(KEY_EFFORT_RESCORE_DONE, true).apply()
     }
 
-    private const val KEY_NIGHT_HRV_RESCORE_DONE = "analytics.wholeNightHrvRescore.v1"
+    private const val KEY_NIGHT_HRV_RESCORE_DONE = "analytics.wholeNightHrvRescore.v2"
 
-    /** Whether the recent weeks have been re-scored with whole-night HRV. */
+    /** Whether the recent weeks have been re-scored with whole-night HRV and whole-day energy. */
     fun nightHrvRescoreDone(context: Context): Boolean =
         of(context).getBoolean(KEY_NIGHT_HRV_RESCORE_DONE, false)
 

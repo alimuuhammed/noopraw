@@ -12,17 +12,18 @@ index cc706ad..08c7c84 100644
  pub mod recovery;
 diff --git a/crates/physio-algo/src/personal_fit.rs b/crates/physio-algo/src/personal_fit.rs
 new file mode 100644
-index 0000000..69b00b1
+index 0000000..cfa31e6
 --- /dev/null
 +++ b/crates/physio-algo/src/personal_fit.rs
-@@ -0,0 +1,807 @@
-+//! Fits recovery and strain to one wearer's own WHOOP export. A fit is offered only when it lands
-+//! closer to WHOOP than the shipped formula on the newest samples, which it never trained on.
-+//! Recovery refits the logistic over the shipped drivers; strain refits `a·ln(1 + TRIMP/b)`.
+@@ -0,0 +1,1034 @@
++//! Fits recovery, strain and calories to one wearer's own WHOOP export. A fit is offered only when it
++//! lands closer to WHOOP than the shipped formula on the newest samples, which it never trained on.
++//! Recovery refits the logistic, strain `a·ln(1 + TRIMP/b)`, calories a curve over heart rate.
 +
-+use std::collections::HashMap;
++use std::collections::{BTreeMap, HashMap};
 +
 +use crate::baselines::{self, BaselineState, MetricCfg};
++use crate::calories::{self, DayCalories};
 +use crate::hr_sample::HrSample;
 +use crate::recovery::{self, DriverBaseline, RecoveryInput};
 +use crate::recovery_drivers::{self, DriverKind, DriverRow};
@@ -37,6 +38,17 @@ index 0000000..69b00b1
 +pub const MIN_HOLDOUT: usize = 6;
 +/// Mean held-out error a fit must remove, in 0-100 score points, before it is offered.
 +pub const MIN_GAIN: f64 = 1.0;
++
++/// Logged workouts with energy and average heart rate needed before a calorie fit is attempted.
++pub const MIN_CALORIE_WORKOUTS: usize = 20;
++/// Newest workouts the calorie curve is drawn from, so it follows the wearer's body as it changes.
++pub const CALORIE_WINDOW: usize = 200;
++/// Heart rate at and below which the calorie curve bills the resting rate.
++pub const CALORIE_REST_BPM: f64 = 60.0;
++/// Mean held-out error a calorie fit must remove, in kcal per workout.
++pub const CALORIE_MIN_GAIN: f64 = 10.0;
++const CALORIE_BAND_BPM: f64 = 10.0;
++const CALORIE_BAND_MIN: usize = 3;
 +
 +const COEFFS: usize = 7;
 +/// Pull of each coefficient toward the shipped one, so a short history moves it only a little.
@@ -79,6 +91,33 @@ index 0000000..69b00b1
 +    pub a: f64,
 +    pub b: f64,
 +    pub max_hr: Option<f64>,
++}
++
++/// One logged workout: start (unix s), length, average heart rate and the export's energy.
++#[derive(Clone, Copy, Debug)]
++pub struct CalorieWorkout {
++    pub start: i64,
++    pub minutes: f64,
++    pub avg_hr: f64,
++    pub kcal: f64,
++}
++
++/// The profile the shipped calorie formula is judged with.
++#[derive(Clone, Copy, Debug)]
++pub struct CalorieProfile<'a> {
++    pub weight_kg: f64,
++    pub height_cm: f64,
++    pub age: f64,
++    pub sex: &'a str,
++    pub hrmax: f64,
++    pub resting_hr: f64,
++}
++
++/// Energy in kcal per hour at each heart rate, non-decreasing and linear between the points.
++#[derive(Clone, Debug, PartialEq)]
++pub struct CalorieFit {
++    pub bpm: Vec<f64>,
++    pub kcal_per_hour: Vec<f64>,
 +}
 +
 +/// Held-out verdict: mean absolute error against WHOOP for the shipped formula and for the fit.
@@ -364,6 +403,10 @@ index 0000000..69b00b1
 +
 +/// Accepts a fit only when its mean held-out gain clears [`MIN_GAIN`] and its own standard error.
 +fn judge(train: usize, truth: &[f64], shipped: &[f64], fitted: &[f64]) -> Holdout {
++    judge_by(MIN_GAIN, train, truth, shipped, fitted)
++}
++
++fn judge_by(min_gain: f64, train: usize, truth: &[f64], shipped: &[f64], fitted: &[f64]) -> Holdout {
 +    let n = truth.len() as f64;
 +    let mae = |p: &[f64]| p.iter().zip(truth).map(|(a, b)| (a - b).abs()).sum::<f64>() / n;
 +    let gains: Vec<f64> = (0..truth.len())
@@ -376,7 +419,7 @@ index 0000000..69b00b1
 +        test: truth.len(),
 +        mae_shipped: mae(shipped),
 +        mae_fitted: mae(fitted),
-+        accepted: gain >= MIN_GAIN && gain > (var / n).sqrt(),
++        accepted: gain >= min_gain && gain > (var / n).sqrt(),
 +    }
 +}
 +
@@ -575,6 +618,127 @@ index 0000000..69b00b1
 +        return None;
 +    }
 +    day_load(hr, max_hr, resting_hr, female).map(|load| (log_curve(load, a, b) * 100.0).round() / 100.0)
++}
++
++impl CalorieFit {
++    /// Two or more finite points, heart rate rising and energy never falling.
++    pub fn valid(&self) -> bool {
++        let n = self.bpm.len();
++        n >= 2
++            && self.kcal_per_hour.len() == n
++            && self.bpm.iter().chain(&self.kcal_per_hour).all(|v| v.is_finite() && *v >= 0.0)
++            && self.bpm.windows(2).all(|w| w[1] > w[0])
++            && self.kcal_per_hour.windows(2).all(|w| w[1] >= w[0])
++    }
++
++    /// kcal per hour at `bpm`: flat below the first point, the last segment carried past the last.
++    pub fn rate_per_hour(&self, bpm: f64) -> f64 {
++        let (x, y) = (&self.bpm, &self.kcal_per_hour);
++        if bpm <= x[0] {
++            return y[0];
++        }
++        let i = x.iter().position(|&p| bpm <= p).unwrap_or(x.len() - 1);
++        y[i - 1] + (y[i] - y[i - 1]) * (bpm - x[i - 1]) / (x[i] - x[i - 1])
++    }
++}
++
++/// Pools neighbouring points that would make energy fall as heart rate rises. Points are
++/// `(bpm, kcal per hour, weight)`.
++fn pool_rising(points: Vec<(f64, f64, f64)>) -> Vec<(f64, f64, f64)> {
++    let mut out: Vec<(f64, f64, f64)> = Vec::with_capacity(points.len());
++    for mut p in points {
++        while let Some(&q) = out.last().filter(|q| q.1 > p.1) {
++            let w = q.2 + p.2;
++            p = ((q.0 * q.2 + p.0 * p.2) / w, (q.1 * q.2 + p.1 * p.2) / w, w);
++            out.pop();
++        }
++        out.push(p);
++    }
++    out
++}
++
++/// Time-weighted mean energy per heart-rate band over the newest workouts, anchored at rest.
++fn calorie_curve(oldest_first: &[CalorieWorkout], rest_per_hour: f64) -> Option<CalorieFit> {
++    let newest = &oldest_first[oldest_first.len().saturating_sub(CALORIE_WINDOW)..];
++    let mut bands: BTreeMap<i64, (usize, f64, f64, f64)> = BTreeMap::new();
++    for w in newest {
++        let b = bands.entry((w.avg_hr / CALORIE_BAND_BPM).floor() as i64).or_default();
++        b.0 += 1;
++        b.1 += w.minutes;
++        b.2 += w.avg_hr * w.minutes;
++        b.3 += w.kcal * 60.0;
++    }
++    let points = bands
++        .values()
++        .filter(|b| b.0 >= CALORIE_BAND_MIN && b.2 / b.1 > CALORIE_REST_BPM)
++        .map(|b| (b.2 / b.1, b.3 / b.1, b.1))
++        .collect();
++    let points = pool_rising(points);
++    let first = points.first()?;
++    let mut fit = CalorieFit { bpm: vec![CALORIE_REST_BPM], kcal_per_hour: vec![rest_per_hour.min(first.1)] };
++    for p in points {
++        fit.bpm.push(p.0);
++        fit.kcal_per_hour.push(p.1);
++    }
++    fit.valid().then_some(fit)
++}
++
++/// The shipped formula's energy for one workout, taken at its average heart rate.
++fn shipped_kcal(w: &CalorieWorkout, p: &CalorieProfile) -> f64 {
++    let c = calories::resolve_coeffs(p.sex);
++    let rest = calories::resting_kcal_per_s(&c, p.weight_kg, p.height_cm, p.age);
++    let gate = p.resting_hr + calories::ACTIVITY_HRR_FRACTION * (p.hrmax - p.resting_hr).max(1.0);
++    let rate = if w.avg_hr < gate {
++        rest
++    } else {
++        rest.max(calories::active_kcal_per_s(&c, w.avg_hr, p.hrmax, p.weight_kg, p.age))
++    };
++    rate * w.minutes * 60.0
++}
++
++/// Fits the calorie curve to the export's workouts and judges it on the newest of them.
++pub fn fit_calories(workouts: &[CalorieWorkout], profile: &CalorieProfile) -> Attempt<CalorieFit> {
++    let mut usable: Vec<CalorieWorkout> = workouts
++        .iter()
++        .copied()
++        .filter(|w| {
++            w.minutes >= 5.0 && (40.0..=220.0).contains(&w.avg_hr) && w.kcal > 0.0 && w.kcal <= 25.0 * w.minutes
++        })
++        .collect();
++    usable.sort_by_key(|w| w.start);
++    let n = usable.len();
++    if n < MIN_CALORIE_WORKOUTS {
++        return Attempt { samples: n, result: None };
++    }
++    let c = calories::resolve_coeffs(profile.sex);
++    let rest = 3600.0 * calories::resting_kcal_per_s(&c, profile.weight_kg, profile.height_cm, profile.age);
++    let (train, test) = usable.split_at(n - holdout_len(n));
++    let (Some(trained), Some(full)) = (calorie_curve(train, rest), calorie_curve(&usable, rest)) else {
++        return Attempt { samples: n, result: None };
++    };
++    let truth: Vec<f64> = test.iter().map(|w| w.kcal).collect();
++    let shipped: Vec<f64> = test.iter().map(|w| shipped_kcal(w, profile)).collect();
++    let fitted: Vec<f64> = test.iter().map(|w| trained.rate_per_hour(w.avg_hr) * w.minutes / 60.0).collect();
++    let verdict = judge_by(CALORIE_MIN_GAIN, train.len(), &truth, &shipped, &fitted);
++    Attempt { samples: n, result: Some((verdict, full)) }
++}
++
++/// Energy over an HR series on the fitted curve. Each sample holds until the next, at most `gap_cap_s`;
++/// the curve's lowest rate over the same seconds is the resting half.
++pub fn calories_fitted(hr: &[HrSample], fit: &CalorieFit, gap_cap_s: f64) -> Option<DayCalories> {
++    if !fit.valid() || hr.is_empty() {
++        return None;
++    }
++    let mut sorted: Vec<&HrSample> = hr.iter().collect();
++    sorted.sort_by_key(|s| s.ts);
++    let (mut total, mut secs) = (0.0, 0.0);
++    for (i, s) in sorted.iter().enumerate() {
++        let dur = sorted.get(i + 1).map_or(1.0, |next| ((next.ts - s.ts) as f64).clamp(0.0, gap_cap_s));
++        total += fit.rate_per_hour(f64::from(s.bpm)) * dur / 3600.0;
++        secs += dur;
++    }
++    let resting = fit.kcal_per_hour[0] * secs / 3600.0;
++    Some(DayCalories { total_kcal: total, resting_kcal: resting, active_kcal: total - resting })
 +}
 +
 +#[cfg(test)]
@@ -821,6 +985,69 @@ index 0000000..69b00b1
 +        assert!((fitted - log_curve(load, 20.0, 30.0)).abs() < 0.01);
 +        assert_eq!(day_strain_fitted(&hr[..10], Some(187.0), 61.0, false, 20.0, 30.0), None);
 +        assert_eq!(day_strain_fitted(&hr, Some(187.0), 61.0, false, 0.0, 30.0), None);
++    }
++
++    const PROFILE: CalorieProfile = CalorieProfile {
++        weight_kg: 80.0,
++        height_cm: 178.0,
++        age: 35.0,
++        sex: "male",
++        hrmax: 185.0,
++        resting_hr: 60.0,
++    };
++
++    /// The reference energy rate a synthetic export is written with.
++    fn true_rate(bpm: f64) -> f64 {
++        90.0 + 0.09 * (bpm - 60.0).max(0.0).powi(2)
++    }
++
++    fn calorie_workouts(n: usize, seed: u64) -> Vec<CalorieWorkout> {
++        let mut r = Rng(seed);
++        (0..n)
++            .map(|i| {
++                let avg_hr = 85.0 + 60.0 * r.unit();
++                let minutes = 20.0 + 60.0 * r.unit();
++                let kcal = true_rate(avg_hr) * minutes / 60.0 * (1.0 + 0.04 * r.normal());
++                CalorieWorkout { start: i as i64, minutes, avg_hr, kcal }
++            })
++            .collect()
++    }
++
++    #[test]
++    fn calorie_curve_recovers_the_reference_rate_and_beats_the_shipped_formula() {
++        let attempt = fit_calories(&calorie_workouts(150, 3), &PROFILE);
++        let (holdout, fit) = attempt.result.unwrap();
++        assert!(holdout.accepted, "{holdout:?}");
++        assert!(holdout.mae_fitted < 0.3 * holdout.mae_shipped, "{holdout:?}");
++        assert!(fit.valid());
++        for bpm in [95.0, 115.0, 135.0] {
++            assert!((fit.rate_per_hour(bpm) / true_rate(bpm) - 1.0).abs() < 0.12, "{bpm}");
++        }
++    }
++
++    #[test]
++    fn calorie_fit_waits_for_enough_workouts() {
++        let attempt = fit_calories(&calorie_workouts(MIN_CALORIE_WORKOUTS - 1, 4), &PROFILE);
++        assert_eq!(attempt.samples, MIN_CALORIE_WORKOUTS - 1);
++        assert!(attempt.result.is_none());
++    }
++
++    #[test]
++    fn pooled_points_never_fall() {
++        let pooled = pool_rising(vec![(90.0, 100.0, 1.0), (100.0, 300.0, 1.0), (110.0, 200.0, 1.0)]);
++        assert_eq!(pooled, vec![(90.0, 100.0, 1.0), (105.0, 250.0, 2.0)]);
++    }
++
++    #[test]
++    fn fitted_billing_weights_each_second_and_splits_rest() {
++        let fit = CalorieFit { bpm: vec![60.0, 120.0], kcal_per_hour: vec![90.0, 450.0] };
++        let hr: Vec<HrSample> = (0..3601).map(|ts| HrSample { ts, bpm: 90 }).collect();
++        let day = calories_fitted(&hr, &fit, 300.0).unwrap();
++        assert!((day.total_kcal - 270.0 * 3601.0 / 3600.0).abs() < 1e-6);
++        assert!((day.resting_kcal - 90.0 * 3601.0 / 3600.0).abs() < 1e-6);
++        let gap = [HrSample { ts: 0, bpm: 50 }, HrSample { ts: 10_000, bpm: 50 }];
++        assert!((calories_fitted(&gap, &fit, 300.0).unwrap().total_kcal - 90.0 * 301.0 / 3600.0).abs() < 1e-6);
++        assert!(calories_fitted(&hr, &CalorieFit { bpm: vec![60.0], kcal_per_hour: vec![90.0] }, 300.0).is_none());
 +    }
 +}
 diff --git a/crates/physio-algo/src/recovery_drivers.rs b/crates/physio-algo/src/recovery_drivers.rs
@@ -1202,13 +1429,13 @@ index 73db242..58f69a1 100644
  mod tests {
 diff --git a/crates/whoop-ffi/src/personal_api.rs b/crates/whoop-ffi/src/personal_api.rs
 new file mode 100644
-index 0000000..0746204
+index 0000000..86633d3
 --- /dev/null
 +++ b/crates/whoop-ffi/src/personal_api.rs
-@@ -0,0 +1,206 @@
-+//! The wearer's own fit of recovery and strain to their WHOOP export, and the scores read from it.
+@@ -0,0 +1,279 @@
++//! The wearer's own fit of recovery, strain and calories to their WHOOP export, and what it scores.
 +
-+use physio_algo::personal_fit;
++use physio_algo::{calories, personal_fit};
 +
 +use crate::*;
 +
@@ -1252,7 +1479,7 @@ index 0000000..0746204
 +    pub max_hr: Option<f64>,
 +}
 +
-+/// Held-out error against WHOOP, shipped formula against the fit, in 0-100 points.
++/// Held-out error against WHOOP, shipped formula against the fit, in the score's own unit.
 +#[derive(uniffi::Record)]
 +pub struct HoldoutInfo {
 +    pub train: u32,
@@ -1411,6 +1638,79 @@ index 0000000..0746204
 +    fit: DayStrainFitInfo,
 +) -> Option<f64> {
 +    personal_fit::day_strain_fitted(&to_hr(hr), max_hr, resting_hr, female, fit.a, fit.b)
++}
++
++/// One logged workout: start (unix s), length, average heart rate and the export's energy.
++#[derive(uniffi::Record)]
++pub struct CalorieWorkoutInfo {
++    pub start: i64,
++    pub minutes: f64,
++    pub avg_hr: f64,
++    pub kcal: f64,
++}
++
++/// kcal per hour at each heart rate, linear between the points.
++#[derive(uniffi::Record)]
++pub struct CalorieFitInfo {
++    pub bpm: Vec<f64>,
++    pub kcal_per_hour: Vec<f64>,
++}
++
++/// The calorie fit and its held-out error in kcal per workout.
++#[derive(uniffi::Record)]
++pub struct CalorieMatchInfo {
++    pub workouts: u32,
++    pub workouts_needed: u32,
++    pub holdout: Option<HoldoutInfo>,
++    pub fit: Option<CalorieFitInfo>,
++}
++
++fn calorie_fit(info: CalorieFitInfo) -> personal_fit::CalorieFit {
++    personal_fit::CalorieFit { bpm: info.bpm, kcal_per_hour: info.kcal_per_hour }
++}
++
++/// Fits the calorie curve to the export's workouts; the profile drives the shipped side of the check.
++#[uniffi::export]
++#[allow(clippy::too_many_arguments)]
++pub fn fit_calories(
++    workouts: Vec<CalorieWorkoutInfo>,
++    weight_kg: f64,
++    height_cm: f64,
++    age: f64,
++    sex: String,
++    hrmax: f64,
++    resting_hr: f64,
++) -> CalorieMatchInfo {
++    let workouts: Vec<personal_fit::CalorieWorkout> = workouts
++        .into_iter()
++        .map(|w| personal_fit::CalorieWorkout { start: w.start, minutes: w.minutes, avg_hr: w.avg_hr, kcal: w.kcal })
++        .collect();
++    let profile = personal_fit::CalorieProfile { weight_kg, height_cm, age, sex: &sex, hrmax, resting_hr };
++    let attempt = personal_fit::fit_calories(&workouts, &profile);
++    let (holdout, fit) = match attempt.result {
++        Some((h, f)) => (Some(h.into()), Some(CalorieFitInfo { bpm: f.bpm, kcal_per_hour: f.kcal_per_hour })),
++        None => (None, None),
++    };
++    CalorieMatchInfo {
++        workouts: attempt.samples as u32,
++        workouts_needed: personal_fit::MIN_CALORIE_WORKOUTS as u32,
++        holdout,
++        fit,
++    }
++}
++
++/// A day's energy on the fitted curve; `None` without heart rate or on a malformed fit.
++#[uniffi::export]
++pub fn calories_day_fitted(hr: Vec<HrTick>, fit: CalorieFitInfo) -> Option<DayCaloriesInfo> {
++    let d = personal_fit::calories_fitted(&to_hr(hr), &calorie_fit(fit), calories::DAY_GAP_CAP_S)?;
++    Some(DayCaloriesInfo { total_kcal: d.total_kcal, resting_kcal: d.resting_kcal, active_kcal: d.active_kcal })
++}
++
++/// A workout's energy (kcal, kJ) on the fitted curve.
++#[uniffi::export]
++pub fn calories_bout_fitted(hr: Vec<HrTick>, fit: CalorieFitInfo) -> Option<Vec<f64>> {
++    let d = personal_fit::calories_fitted(&to_hr(hr), &calorie_fit(fit), calories::MERGE_GAP_S)?;
++    Some(vec![d.total_kcal, d.total_kcal * 4.184])
 +}
 diff --git a/crates/whoop-ffi/src/sleep_api.rs b/crates/whoop-ffi/src/sleep_api.rs
 index a150aa9..6111d94 100644

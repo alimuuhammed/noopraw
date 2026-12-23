@@ -458,10 +458,8 @@ object AnalyticsEngine {
         }
 
         // ── Daily calories (APPROXIMATE, HR-only whole-day estimate) ──────────
-        // The ACTIVE half only — the excess over lying still. Every reader treats this column as active
-        // energy (the phone series it back-fills, the coach line, the 800 kcal ring), so the whole-day
-        // total would compare TDEE against active-only. Summed over the LOCAL calendar day, not the
-        // ~42h night window, so late hours aren't dropped. Null with no HR.
+        // Whole-day energy, resting and activity together, over the worn seconds of the LOCAL calendar
+        // day (not the ~42h night window), so late hours aren't dropped. Null with no HR.
         // The detected bouts are passed so a second inside one is billed once, on the bout's own gate.
         val dayHrFiltered = (dayHr ?: hr).filter { dayString(it.ts, tzOffsetSeconds) == day }
         val activeKcalEst: Double? = if (dayHrFiltered.isEmpty()) {
@@ -473,7 +471,7 @@ object AnalyticsEngine {
                 profile = profile,
                 hrmax = effMaxHR,
                 restingHR = restingHRDaily?.toDouble(),
-            ).activeKcal
+            ).totalKcal
         }
 
         // ── Time in the heart-rate zone bands ─────────────────────────────────

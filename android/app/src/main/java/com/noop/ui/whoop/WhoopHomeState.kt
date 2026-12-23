@@ -74,7 +74,7 @@ internal data class WhoopHomeState(
     val skinTempDay: DailyMetric?,
     val importedSteps: Int?,
     val estimatedSteps: Int?,
-    val activeKcal: Double?,
+    val energyKcal: Double?,
     val stress: Double?,
     val fitnessAge: Double?,
     val vitality: Double?,
@@ -232,18 +232,15 @@ internal fun rememberWhoopHomeState(viewModel: AppViewModel, dayOffset: Int): Wh
         estimatedSteps = byDay[dayKey]?.let { Math.round(it).toInt() }
     }
 
-    var activeKcal by remember { mutableStateOf<Double?>(null) }
-    LaunchedEffect(days) {
-        activeKcal = runCatching {
-            val imported = LinkedHashMap<String, Double>()
-            for (r in viewModel.repo.appleDaily("apple-health", SERIES_FROM, SERIES_TO) +
-                viewModel.repo.appleDaily("health-connect", SERIES_FROM, SERIES_TO)
-            ) {
-                r.activeKcal?.let { imported.putIfAbsent(r.day, it) }
-            }
-            val est = viewModel.repo.resolvedSeries("active_kcal", "my-whoop", SERIES_FROM, SERIES_TO)
-                .points.associate { it.day to it.value }
-            (imported.keys + est.keys).maxOrNull()?.let { imported[it] ?: est[it] }
+    // The selected day's whole-day energy; a phone's active energy stands in only when there is none.
+    var energyKcal by remember { mutableStateOf<Double?>(null) }
+    LaunchedEffect(days, dayKey) {
+        energyKcal = runCatching {
+            viewModel.repo.resolvedSeries("energy_kcal", "my-whoop", dayKey, dayKey)
+                .points.lastOrNull { it.day == dayKey }?.value
+                ?: (viewModel.repo.appleDaily("apple-health", dayKey, dayKey) +
+                    viewModel.repo.appleDaily("health-connect", dayKey, dayKey))
+                    .firstNotNullOfOrNull { r -> r.activeKcal?.takeIf { r.day == dayKey } }
         }.getOrNull()
     }
 
@@ -345,7 +342,7 @@ internal fun rememberWhoopHomeState(viewModel: AppViewModel, dayOffset: Int): Wh
         skinTempDay = skinTempDay,
         importedSteps = importedSteps,
         estimatedSteps = estimatedSteps,
-        activeKcal = activeKcal,
+        energyKcal = energyKcal,
         stress = stress,
         fitnessAge = fitnessAge,
         vitality = vitality,

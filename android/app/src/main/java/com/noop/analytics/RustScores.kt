@@ -460,8 +460,8 @@ internal object RustScores {
     // ── Calories (whole-day HR estimate) ─────────────────────────────────────
 
     /** APPROXIMATE whole-day energy (kcal) from the day's HR, split into its resting and active halves.
-     *  Applies the profile / hrmax / resting fallbacks, then delegates the Keytel active +
-     *  Harris-Benedict BMR model to whoop-rs.
+     *  The wearer's own curve when one is on, else whoop-rs's Keytel active + Harris-Benedict BMR model
+     *  under the profile / hrmax / resting fallbacks.
      *
      *  [bouts] are the spans the workout detector confirmed; a second inside one is billed on the bout's
      *  gate so the day and the per-workout estimate cannot bill it twice. It has NO default: passing an
@@ -474,16 +474,17 @@ internal object RustScores {
         hrmax: Double?,
         restingHR: Double?,
     ): DayCaloriesInfo =
-        uniffi.whoop_ffi.caloriesEstimateDay(
-            hrTicks(hr),
-            bouts.map { ConfirmedBout(it.start, it.end) },
-            if (profile.weightKg > 0) profile.weightKg else 70.0,
-            if (profile.heightCm > 0) profile.heightCm else 170.0,
-            if (profile.age > 0) profile.age else 30.0,
-            profile.sex,
-            hrmax,
-            restingHR ?: 60.0,
-        )
+        PersonalFit.calories?.let { uniffi.whoop_ffi.caloriesDayFitted(hrTicks(hr), it) }
+            ?: uniffi.whoop_ffi.caloriesEstimateDay(
+                hrTicks(hr),
+                bouts.map { ConfirmedBout(it.start, it.end) },
+                if (profile.weightKg > 0) profile.weightKg else 70.0,
+                if (profile.heightCm > 0) profile.heightCm else 170.0,
+                if (profile.age > 0) profile.age else 30.0,
+                profile.sex,
+                hrmax,
+                restingHR ?: 60.0,
+            )
 
     // ── Rest (sleep performance composite) ───────────────────────────────────
 
@@ -692,11 +693,12 @@ internal object RustScores {
             profile?.heightCm ?: 0.0,
             profile?.sex ?: "",
         ).map { w ->
+            val bout by lazy { hr.filter { it.ts in w.start..w.end } }
             val fitted = fit?.let { f ->
-                val bout = hr.filter { it.ts in w.start..w.end }
                 val rest = restingHR ?: StrainScorer.defaultRestingHR
                 w.hrmax?.let { uniffi.whoop_ffi.strainScoreFitted(hrTicks(bout), it, rest, f) }
             }
+            val energy = PersonalFit.calories?.let { uniffi.whoop_ffi.caloriesBoutFitted(hrTicks(bout), it) }
             ExerciseSession(
                 start = w.start,
                 end = w.end,
@@ -708,8 +710,8 @@ internal object RustScores {
                 avgHRRPct = w.avgHrrPct,
                 hrmax = w.hrmax,
                 hrmaxSource = w.hrmaxSource,
-                caloriesKcal = w.caloriesKcal,
-                caloriesKJ = w.caloriesKj,
+                caloriesKcal = energy?.get(0) ?: w.caloriesKcal,
+                caloriesKJ = energy?.get(1) ?: w.caloriesKj,
             )
         }
     }
@@ -721,7 +723,8 @@ internal object RustScores {
         hrmax: Double?,
         restingHR: Double?,
     ): Pair<Double, Double> {
-        val out = uniffi.whoop_ffi.caloriesEstimateBout(
+        val fitted = PersonalFit.calories?.let { uniffi.whoop_ffi.caloriesBoutFitted(hrTicks(hr), it) }
+        val out = fitted ?: uniffi.whoop_ffi.caloriesEstimateBout(
             hrTicks(hr),
             if (profile.weightKg > 0) profile.weightKg else 70.0,
             if (profile.heightCm > 0) profile.heightCm else 170.0,

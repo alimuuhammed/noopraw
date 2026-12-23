@@ -757,7 +757,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     flagSet = { NoopPrefs.setEffortRescoreDone(appContext) },
                 )
             }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
-            // One-shot: re-score the recent weeks so stored nights carry whole-night HRV.
+            // One-shot: re-score the recent weeks so stored days carry whole-night HRV and whole-day energy.
             if (!NoopPrefs.nightHrvRescoreDone(appContext) && rescoreAfterEdit(maxDays = 40)) {
                 NoopPrefs.setNightHrvRescoreDone(appContext)
             }
@@ -1368,7 +1368,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Re-scores the strap days a fit covers, so an already-enabled fit takes effect at once. */
     fun rescoreForPersonalFit() {
-        viewModelScope.launch { rescoreAfterEdit(maxDays = PersonalFit.WINDOW_DAYS) }
+        viewModelScope.launch {
+            rescoreAfterEdit(maxDays = PersonalFit.WINDOW_DAYS)
+            val now = System.currentTimeMillis() / 1000L
+            runCatching {
+                IntelligenceEngine.recalibrateManualCalories(
+                    repository, currentProfile(), deviceId, now - PersonalFit.WINDOW_DAYS * 86_400L, now,
+                )
+            }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
+        }
     }
 
     /**

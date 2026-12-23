@@ -811,7 +811,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_illness_baseline_z_series(
     ): Int
+    external fun uniffi_whoop_ffi_checksum_func_calories_bout_fitted(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_calories_day_fitted(
+    ): Int
     external fun uniffi_whoop_ffi_checksum_func_day_strain_load(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_fit_calories(
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_fit_personal(
     ): Int
@@ -1255,7 +1261,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_illness_baseline_z_series(`values`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_calories_bout_fitted(`hr`: RustBuffer.ByValue,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_calories_day_fitted(`hr`: RustBuffer.ByValue,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_day_strain_load(`hr`: RustBuffer.ByValue,`maxHr`: RustBuffer.ByValue,`restingHr`: Double,`female`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_fit_calories(`workouts`: RustBuffer.ByValue,`weightKg`: Double,`heightCm`: Double,`age`: Double,`sex`: RustBuffer.ByValue,`hrmax`: Double,`restingHr`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_fit_personal(`days`: RustBuffer.ByValue,`workouts`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1717,7 +1729,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_whoop_ffi_checksum_func_illness_baseline_z_series() != 61346) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_whoop_ffi_checksum_func_calories_bout_fitted() != 17804) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_calories_day_fitted() != 7582) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_whoop_ffi_checksum_func_day_strain_load() != 14423) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_fit_calories() != 38752) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_fit_personal() != 47080) {
@@ -4036,6 +4057,149 @@ public object FfiConverterTypeBaselinesCfgInfo: FfiConverterRustBuffer<Baselines
 
 
 /**
+ * kcal per hour at each heart rate, linear between the points.
+ */
+data class CalorieFitInfo (
+    var `bpm`: List<kotlin.Double>
+    , 
+    var `kcalPerHour`: List<kotlin.Double>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCalorieFitInfo: FfiConverterRustBuffer<CalorieFitInfo> {
+    override fun read(buf: ByteBuffer): CalorieFitInfo {
+        return CalorieFitInfo(
+            FfiConverterSequenceDouble.read(buf),
+            FfiConverterSequenceDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CalorieFitInfo) = (
+            FfiConverterSequenceDouble.allocationSize(value.`bpm`) +
+            FfiConverterSequenceDouble.allocationSize(value.`kcalPerHour`)
+    )
+
+    override fun write(value: CalorieFitInfo, buf: ByteBuffer) {
+            FfiConverterSequenceDouble.write(value.`bpm`, buf)
+            FfiConverterSequenceDouble.write(value.`kcalPerHour`, buf)
+    }
+}
+
+
+
+/**
+ * The calorie fit and its held-out error in kcal per workout.
+ */
+data class CalorieMatchInfo (
+    var `workouts`: kotlin.UInt
+    , 
+    var `workoutsNeeded`: kotlin.UInt
+    , 
+    var `holdout`: HoldoutInfo?
+    , 
+    var `fit`: CalorieFitInfo?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCalorieMatchInfo: FfiConverterRustBuffer<CalorieMatchInfo> {
+    override fun read(buf: ByteBuffer): CalorieMatchInfo {
+        return CalorieMatchInfo(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalTypeHoldoutInfo.read(buf),
+            FfiConverterOptionalTypeCalorieFitInfo.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CalorieMatchInfo) = (
+            FfiConverterUInt.allocationSize(value.`workouts`) +
+            FfiConverterUInt.allocationSize(value.`workoutsNeeded`) +
+            FfiConverterOptionalTypeHoldoutInfo.allocationSize(value.`holdout`) +
+            FfiConverterOptionalTypeCalorieFitInfo.allocationSize(value.`fit`)
+    )
+
+    override fun write(value: CalorieMatchInfo, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`workouts`, buf)
+            FfiConverterUInt.write(value.`workoutsNeeded`, buf)
+            FfiConverterOptionalTypeHoldoutInfo.write(value.`holdout`, buf)
+            FfiConverterOptionalTypeCalorieFitInfo.write(value.`fit`, buf)
+    }
+}
+
+
+
+/**
+ * One logged workout: start (unix s), length, average heart rate and the export's energy.
+ */
+data class CalorieWorkoutInfo (
+    var `start`: kotlin.Long
+    , 
+    var `minutes`: kotlin.Double
+    , 
+    var `avgHr`: kotlin.Double
+    , 
+    var `kcal`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCalorieWorkoutInfo: FfiConverterRustBuffer<CalorieWorkoutInfo> {
+    override fun read(buf: ByteBuffer): CalorieWorkoutInfo {
+        return CalorieWorkoutInfo(
+            FfiConverterLong.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CalorieWorkoutInfo) = (
+            FfiConverterLong.allocationSize(value.`start`) +
+            FfiConverterDouble.allocationSize(value.`minutes`) +
+            FfiConverterDouble.allocationSize(value.`avgHr`) +
+            FfiConverterDouble.allocationSize(value.`kcal`)
+    )
+
+    override fun write(value: CalorieWorkoutInfo, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`start`, buf)
+            FfiConverterDouble.write(value.`minutes`, buf)
+            FfiConverterDouble.write(value.`avgHr`, buf)
+            FfiConverterDouble.write(value.`kcal`, buf)
+    }
+}
+
+
+
+/**
  * One motion-confirmed span from [workout_detect]: `[start, end]` unix seconds, both inclusive.
  */
 data class ConfirmedBout (
@@ -4751,7 +4915,7 @@ public object FfiConverterTypeHistorySummary: FfiConverterRustBuffer<HistorySumm
 
 
 /**
- * Held-out error against WHOOP, shipped formula against the fit, in 0-100 points.
+ * Held-out error against WHOOP, shipped formula against the fit, in the score's own unit.
  */
 data class HoldoutInfo (
     var `train`: kotlin.UInt
@@ -11370,6 +11534,70 @@ public object FfiConverterOptionalTypeBaselineStateInfo: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeCalorieFitInfo: FfiConverterRustBuffer<CalorieFitInfo?> {
+    override fun read(buf: ByteBuffer): CalorieFitInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCalorieFitInfo.read(buf)
+    }
+
+    override fun allocationSize(value: CalorieFitInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCalorieFitInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CalorieFitInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCalorieFitInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeDayCaloriesInfo: FfiConverterRustBuffer<DayCaloriesInfo?> {
+    override fun read(buf: ByteBuffer): DayCaloriesInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDayCaloriesInfo.read(buf)
+    }
+
+    override fun allocationSize(value: DayCaloriesInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDayCaloriesInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DayCaloriesInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDayCaloriesInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeDayStrainFitInfo: FfiConverterRustBuffer<DayStrainFitInfo?> {
     override fun read(buf: ByteBuffer): DayStrainFitInfo? {
         if (buf.get().toInt() == 0) {
@@ -12298,6 +12526,38 @@ public object FfiConverterOptionalSequenceFloat: FfiConverterRustBuffer<List<kot
 /**
  * @suppress
  */
+public object FfiConverterOptionalSequenceDouble: FfiConverterRustBuffer<List<kotlin.Double>?> {
+    override fun read(buf: ByteBuffer): List<kotlin.Double>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceDouble.read(buf)
+    }
+
+    override fun allocationSize(value: List<kotlin.Double>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceDouble.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<kotlin.Double>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceUShort: FfiConverterRustBuffer<List<kotlin.UShort>> {
     override fun read(buf: ByteBuffer): List<kotlin.UShort> {
         val len = buf.getInt()
@@ -12596,6 +12856,34 @@ public object FfiConverterSequenceTypeBandStateSample: FfiConverterRustBuffer<Li
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeBandStateSample.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCalorieWorkoutInfo: FfiConverterRustBuffer<List<CalorieWorkoutInfo>> {
+    override fun read(buf: ByteBuffer): List<CalorieWorkoutInfo> {
+        val len = buf.getInt()
+        return List<CalorieWorkoutInfo>(len) {
+            FfiConverterTypeCalorieWorkoutInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<CalorieWorkoutInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCalorieWorkoutInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<CalorieWorkoutInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCalorieWorkoutInfo.write(it, buf)
         }
     }
 }
@@ -14900,6 +15188,36 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
     
 
         /**
+         * A workout's energy (kcal, kJ) on the fitted curve.
+         */ fun `caloriesBoutFitted`(`hr`: List<HrTick>, `fit`: CalorieFitInfo): List<kotlin.Double>? {
+            return FfiConverterOptionalSequenceDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_calories_bout_fitted(
+    
+        
+        FfiConverterSequenceTypeHrTick.lower(`hr`),
+        FfiConverterTypeCalorieFitInfo.lower(`fit`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A day's energy on the fitted curve; `None` without heart rate or on a malformed fit.
+         */ fun `caloriesDayFitted`(`hr`: List<HrTick>, `fit`: CalorieFitInfo): DayCaloriesInfo? {
+            return FfiConverterOptionalTypeDayCaloriesInfo.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_calories_day_fitted(
+    
+        
+        FfiConverterSequenceTypeHrTick.lower(`hr`),
+        FfiConverterTypeCalorieFitInfo.lower(`fit`),_status)
+}
+    )
+    }
+    
+
+        /**
          * One day's load for [`match_day_strain`]; `None` under the standard score's data gates.
          */ fun `dayStrainLoad`(`hr`: List<HrTick>, `maxHr`: kotlin.Double?, `restingHr`: kotlin.Double, `female`: kotlin.Boolean): kotlin.Double? {
             return FfiConverterOptionalDouble.lift(
@@ -14911,6 +15229,26 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
         FfiConverterOptionalDouble.lower(`maxHr`),
         FfiConverterDouble.lower(`restingHr`),
         FfiConverterBoolean.lower(`female`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Fits the calorie curve to the export's workouts; the profile drives the shipped side of the check.
+         */ fun `fitCalories`(`workouts`: List<CalorieWorkoutInfo>, `weightKg`: kotlin.Double, `heightCm`: kotlin.Double, `age`: kotlin.Double, `sex`: kotlin.String, `hrmax`: kotlin.Double, `restingHr`: kotlin.Double): CalorieMatchInfo {
+            return FfiConverterTypeCalorieMatchInfo.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_fit_calories(
+    
+        
+        FfiConverterSequenceTypeCalorieWorkoutInfo.lower(`workouts`),
+        FfiConverterDouble.lower(`weightKg`),
+        FfiConverterDouble.lower(`heightCm`),
+        FfiConverterDouble.lower(`age`),
+        FfiConverterString.lower(`sex`),
+        FfiConverterDouble.lower(`hrmax`),
+        FfiConverterDouble.lower(`restingHr`),_status)
 }
     )
     }

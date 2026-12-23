@@ -143,7 +143,7 @@ enum class DashboardCard(
     BLOOD_OXYGEN("bloodOxygen", "SpO₂", "Blood oxygen saturation", "", Icons.Filled.WaterDrop),
     SKIN_TEMP("skinTemp", "Skin Temp", "Skin temperature", "", Icons.Filled.Thermostat),
     SLEEP("sleep", "Sleep", "Last night", "", Icons.Filled.Bedtime),
-    CALORIES("calories", "Calories", "Active energy", "kcal", Icons.Filled.LocalFireDepartment),
+    CALORIES("calories", "Calories", "Energy burned", "kcal", Icons.Filled.LocalFireDepartment),
     HYDRATION("hydration", "Hydration", "Today's fluid", "", Icons.Filled.LocalDrink),
 
     // Optional, default-OFF: a tap-through to the Coupled view (the WHOOP-style day read). Unlike

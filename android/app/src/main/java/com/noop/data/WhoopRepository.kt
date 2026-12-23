@@ -1712,8 +1712,8 @@ class WhoopRepository(private val dao: WhoopDao) {
          * [preferredSource]. [strapIds] is the registry read scope ([importedSourceIdsFor]), active-first:
          *  • strap-preferred → [every imported strap, every computed sibling, compatible Apple] (Apple
          *    only for vitals with a declared 1:1 mapping);
-         *  • Apple-preferred → [Apple] (+ computed straps ONLY for steps/active_kcal, which the strap
-         *    estimates and Apple may not carry);
+         *  • Apple-preferred → [Apple] (+ computed straps ONLY for steps, which the strap counts and
+         *    Apple may not carry);
          *  • any other source → itself only (nutrition/mood are single-source by design).
          */
         internal fun sourceCandidates(
@@ -1773,12 +1773,9 @@ class WhoopRepository(private val dao: WhoopDao) {
             else -> null
         }
 
-        /** Whether the NOOP-computed strap source may fill an Apple-preferred metric. Only the two
-         *  daily totals the strap genuinely estimates (steps, calories) , never a derived score. */
-        private fun noopComputedCanFillAppleMetric(key: String): Boolean = when (key) {
-            "steps", "active_kcal" -> true
-            else -> false
-        }
+        /** Whether the NOOP-computed strap source may fill an Apple-preferred metric. Only steps: the
+         *  strap's energy is the whole day's, not Apple's active energy. */
+        private fun noopComputedCanFillAppleMetric(key: String): Boolean = key == "steps"
 
         /**
          * The DailyMetric column backing a resolver key, for days the metricSeries doesn't cover

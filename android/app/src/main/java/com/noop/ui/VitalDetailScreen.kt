@@ -900,21 +900,21 @@ private suspend fun buildSeriesVitalDetail(vm: AppViewModel, key: String): Vital
         )
     }
     "active_kcal" -> {
-        // Imported apple-health/health-connect activeKcal (in the AppleDaily table, apple winning a tie) first,
-        // then the strap's own activeKcalEst fills days with no phone import, so a strap-only day still shows.
+        // Whole-day energy from the WHOOP export or the strap; a phone's active energy only fills days
+        // neither covers.
         val imported = LinkedHashMap<String, VitalReading>()
         for (r in vm.repo.appleDaily("apple-health", "0000-01-01", "9999-12-31") +
             vm.repo.appleDaily("health-connect", "0000-01-01", "9999-12-31")) {
             r.activeKcal?.let { imported.putIfAbsent(r.day, VitalReading(r.day, it, r.deviceId)) }
         }
-        val est = vm.repo.resolvedSeries("active_kcal", "my-whoop", "0000-00-00", "9999-99-99")
+        val est = vm.repo.resolvedSeries("energy_kcal", "my-whoop", "0000-00-00", "9999-99-99")
             .points.associateBy({ it.day }, { VitalReading(it.day, it.value, it.source) })
         VitalDetailModel(
             key = key,
-            title = "Active Energy",
+            title = "Calories",
             unit = "kcal",
             color = Palette.metricAmber,
-            readings = (imported.keys + est.keys).toSortedSet().mapNotNull { imported[it] ?: est[it] },
+            readings = (imported.keys + est.keys).toSortedSet().mapNotNull { est[it] ?: imported[it] },
             format = { it.roundToInt().toString() },
         )
     }

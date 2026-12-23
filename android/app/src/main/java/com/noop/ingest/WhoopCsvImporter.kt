@@ -376,7 +376,7 @@ object WhoopCsvImporter {
     /**
      * physiological_cycles.csv -> long-format metricSeries rows for the export-verbatim sleep
      * figures the wide DailyMetric has no columns for: sleep_performance / sleep_consistency are
-     * 0–100 %, sleep_need_min / sleep_debt_min are minutes. Internal + pure so it is unit-testable.
+     * 0–100 %, sleep_need_min / sleep_debt_min are minutes, energy_kcal is the day's total energy.
      */
     internal fun parseCycleSeries(table: CsvTable, deviceId: String): List<MetricSeriesRow> {
         val out = ArrayList<MetricSeriesRow>()
@@ -393,6 +393,7 @@ object WhoopCsvImporter {
             add("sleep_consistency", row.double("sleep_consistency_pct"))
             add("sleep_need_min", row.double("sleep_need_min"))
             add("sleep_debt_min", row.double("sleep_debt_min"))
+            add("energy_kcal", row.double("energy_burned_cal"))
         }
         return out
     }

@@ -23,6 +23,16 @@ object ManualWorkoutRescore {
      *  window (recompute ≈ current) is a no-op and the pass is idempotent. */
     const val IMPROVEMENT_MARGIN_KCAL = 1.0
 
+    /** Heart rate in at least nine of every ten minutes of the session. */
+    fun covers(samples: List<HrSample>, startTs: Long, endTs: Long): Boolean {
+        val minutes = (endTs - startTs) / 60
+        return minutes > 0 && samples.map { (it.ts - startTs) / 60 }.distinct().size >= 0.9 * minutes
+    }
+
+    /** True when [storedKcal] stands half as much again over the calibrated [fittedKcal]. */
+    fun overshoots(storedKcal: Double, fittedKcal: Double): Boolean =
+        fittedKcal > 0.0 && storedKcal > 1.5 * fittedKcal
+
     /** Does this manual workout currently look under-scored? The gate the post-sync pass uses so a
      *  well-scored workout (a 4.0's dense live HR) is never touched. */
     fun looksUnderScored(currentKcal: Double?): Boolean =
