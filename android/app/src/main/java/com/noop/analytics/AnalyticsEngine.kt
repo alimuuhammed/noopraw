@@ -255,20 +255,17 @@ object AnalyticsEngine {
         // the day's best resting physiology, and the main overnight dominates these anyway (in-bed-weighted).
         // Daily resting HR = lowest per-session resting HR across matched sessions (whoop-rs physio-algo).
         val restingHRDaily: Int? = RustScores.dailyRestingHr(matched.map { it.restingHR })
-        // Daily avg HRV: pool RMSSD over DEEP-stage 5-min windows only (slow-wave sleep), computed in
-        // whoop-rs, per session then meaned across sessions. null when no session has a deep bucket —
-        // the caller shows calibrating, never a fabricated number.
+        // Daily avg HRV: whole-night RMSSD (every 5-min window), weighted by session length. whoop-rs
+        // averages the windows inside the spans it is given, so each whole session goes in as one span.
         val nightlyHrvBySession = matched.map { s ->
-            val ffiSegments = s.stages.map { seg ->
-                uniffi.whoop_ffi.SleepSegment(
-                    start = seg.start, end = seg.end, stage = SleepStageTotals.ffiStage(seg.stage),
-                )
-            }
-            RustScores.nightlyHrvChecked(s.start, s.end, rr, ffiSegments)
+            val wholeSession = uniffi.whoop_ffi.SleepSegment(s.start, s.end, uniffi.whoop_ffi.SleepStage.DEEP)
+            RustScores.nightlyHrvChecked(s.start, s.end, rr, listOf(wholeSession))
         }
         val avgHRVDaily: Double? = run {
-            val deepVals = nightlyHrvBySession.mapNotNull { it.value }
-            if (deepVals.isEmpty()) null else deepVals.sum() / deepVals.size
+            val scored = matched.zip(nightlyHrvBySession)
+                .mapNotNull { (s, h) -> h.value?.let { it to (s.end - s.start) } }
+            val seconds = scored.sumOf { it.second }
+            if (seconds <= 0L) null else scored.sumOf { it.first * it.second } / seconds
         }
         // A refused night (beats stored twice) carries whoop-rs's coverage so the UI can say why.
         val hrvDupCoverage: Double? =
@@ -427,17 +424,9 @@ object AnalyticsEngine {
         val effMaxHR: Double? = maxHROverride
             ?: if (profile.age > 0) StrainScorer.tanakaHRmax(profile.age) else null
         val restForStrain = restingHRDaily?.toDouble() ?: StrainScorer.defaultRestingHR
-        // Day Effort (0–100 log cardiovascular load) scores via [RustScores.strain], proven bit-for-bit
-        // == StrainScorer.strain (RustStrainParityTest). StrainScorer.strain itself stays live for the
-        // per-bout workout path and the frontend live-preview; only this daily store site routes to Rust.
-        val strain = RustScores.strain(
-            hr = dayHr ?: hr,
-            maxHR = effMaxHR,
-            restingHR = restForStrain,
-            method = StrainScorer.Method.EDWARDS,
-            sex = profile.sex,
-            denominator = RustScores.strainDenominator(),
-        )
+        // Day Effort (0–100 log cardiovascular load) scores via [RustScores.dayStrain]: the standard
+        // Edwards score unless the wearer's matched daily curve is on.
+        val strain = RustScores.dayStrain(dayHr ?: hr, effMaxHR, restForStrain, profile.sex)
 
         // ── Workouts ──────────────────────────────────────────────────────────
         // Detects over the full calendar day (dayHr/dayGravity) when supplied, so a same-day

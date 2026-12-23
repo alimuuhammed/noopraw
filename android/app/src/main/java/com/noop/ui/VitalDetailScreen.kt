@@ -514,7 +514,7 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
                 }
                 if (detail.key == "hrv") {
                     Text(
-                        "Overnight, from deep-sleep windows.",
+                        "Overnight average across the whole night.",
                         style = NoopType.footnote,
                         color = Palette.textTertiary,
                     )

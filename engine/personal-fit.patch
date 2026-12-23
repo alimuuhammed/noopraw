@@ -12,10 +12,10 @@ index cc706ad..08c7c84 100644
  pub mod recovery;
 diff --git a/crates/physio-algo/src/personal_fit.rs b/crates/physio-algo/src/personal_fit.rs
 new file mode 100644
-index 0000000..be2966f
+index 0000000..69b00b1
 --- /dev/null
 +++ b/crates/physio-algo/src/personal_fit.rs
-@@ -0,0 +1,669 @@
+@@ -0,0 +1,807 @@
 +//! Fits recovery and strain to one wearer's own WHOOP export. A fit is offered only when it lands
 +//! closer to WHOOP than the shipped formula on the newest samples, which it never trained on.
 +//! Recovery refits the logistic over the shipped drivers; strain refits `a·ln(1 + TRIMP/b)`.
@@ -491,6 +491,92 @@ index 0000000..be2966f
 +    Some((log_curve(trimp, fit.a, fit.b) * 100.0).round() / 100.0)
 +}
 +
++/// Strap days and export days each needed before daily strain is matched.
++pub const MIN_MATCH_DAYS: usize = 30;
++/// Share of heart-rate reserve below which sitting and sleep add nothing to a day's load.
++pub const DAY_LOAD_FLOOR: f64 = 0.18;
++/// Largest mean percentile gap, in 0-100 points, a day curve may leave and still be offered.
++pub const MAX_DAY_GAP: f64 = 6.0;
++
++/// The daily strain curve `a·ln(1 + load/b)` with both medians it was judged on.
++#[derive(Clone, Copy, Debug)]
++pub struct DayCurve {
++    pub a: f64,
++    pub b: f64,
++    pub typical_export: f64,
++    pub typical_fitted: f64,
++    pub accepted: bool,
++}
++
++/// Days found on each side, and the curve when both reach [`MIN_MATCH_DAYS`].
++#[derive(Clone, Copy, Debug)]
++pub struct DayMatch {
++    pub strap_days: usize,
++    pub export_days: usize,
++    pub result: Option<DayCurve>,
++}
++
++/// A day's load: Banister TRIMP above the sitting floor, billed over the intervals between samples.
++/// `None` under the standard score's data gates.
++pub fn day_load(hr: &[HrSample], max_hr: Option<f64>, resting_hr: f64, female: bool) -> Option<f64> {
++    let peak = max_hr.unwrap_or_else(|| f64::from(strain::default_max_hr(strain::DEFAULT_AGE)));
++    if !strain::enough_data(hr) || peak <= resting_hr {
++        return None;
++    }
++    let reserve = peak - resting_hr;
++    let exponent = if female { strain::BANISTER_B_WOMEN } else { strain::BANISTER_B_MEN };
++    let rate = |x: f64| x * strain::BANISTER_SCALE * (exponent * x).exp();
++    let floor = rate(DAY_LOAD_FLOOR);
++    let (load, _) = strain::interval_trimp(hr, |s| {
++        let x = strain::pct_hrr(f64::from(s.bpm), resting_hr, reserve) / 100.0;
++        (rate(x) - floor).max(0.0)
++    });
++    Some(load)
++}
++
++/// Fits the day curve so the strap days' spread of loads lands on the export days' spread of strain,
++/// percentile by percentile. The two sides cover different dates, so no day is paired with a day.
++pub fn match_day_strain(loads: &[f64], export: &[f64]) -> DayMatch {
++    let mut loads: Vec<f64> = loads.iter().copied().filter(|l| l.is_finite() && *l >= 0.0).collect();
++    let mut export: Vec<f64> =
++        export.iter().copied().filter(|s| *s > 0.0 && *s <= strain::MAX_STRAIN).collect();
++    loads.sort_by(f64::total_cmp);
++    export.sort_by(f64::total_cmp);
++    let (strap_days, export_days) = (loads.len(), export.len());
++    if strap_days < MIN_MATCH_DAYS || export_days < MIN_MATCH_DAYS {
++        return DayMatch { strap_days, export_days, result: None };
++    }
++    let pairs: Vec<(f64, f64)> = (1..20)
++        .map(|i| f64::from(i) / 20.0)
++        .map(|q| (crate::stats::percentile(&loads, q), crate::stats::percentile(&export, q)))
++        .collect();
++    let (a, b) = fit_log_curve(&pairs);
++    let gap = pairs.iter().map(|&(l, s)| (log_curve(l, a, b) - s).abs()).sum::<f64>() / pairs.len() as f64;
++    let curve = DayCurve {
++        a,
++        b,
++        typical_export: crate::stats::percentile(&export, 0.5),
++        typical_fitted: log_curve(crate::stats::percentile(&loads, 0.5), a, b),
++        accepted: a > 0.0 && gap <= MAX_DAY_GAP,
++    };
++    DayMatch { strap_days, export_days, result: Some(curve) }
++}
++
++/// A day's strain (0-100) on the matched curve; `None` under the same data gates as [`day_load`].
++pub fn day_strain_fitted(
++    hr: &[HrSample],
++    max_hr: Option<f64>,
++    resting_hr: f64,
++    female: bool,
++    a: f64,
++    b: f64,
++) -> Option<f64> {
++    if a <= 0.0 || b <= 0.0 {
++        return None;
++    }
++    day_load(hr, max_hr, resting_hr, female).map(|load| (log_curve(load, a, b) * 100.0).round() / 100.0)
++}
++
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
@@ -684,6 +770,58 @@ index 0000000..be2966f
 +        let peaked = StrainFit { max_hr: Some(215.0), ..fit };
 +        assert!(strain_fitted(&hr, Some(195.0), 55.0, &peaked).unwrap() < fitted);
 +    }
++
++    fn steady(bpm: i32, seconds: i64) -> Vec<HrSample> {
++        (0..seconds).map(|ts| HrSample { ts, bpm }).collect()
++    }
++
++    #[test]
++    fn day_load_ignores_sitting_and_grows_with_effort() {
++        let load = |bpm| day_load(&steady(bpm, 3600), Some(187.0), 61.0, false).unwrap();
++        assert_eq!(load(61), 0.0);
++        assert_eq!(load(80), 0.0);
++        assert!(load(105) > 0.0);
++        assert!(load(150) > 4.0 * load(105));
++        let twice = day_load(&steady(105, 7200), Some(187.0), 61.0, false).unwrap();
++        assert!((twice / load(105) - 2.0).abs() < 0.01);
++        assert_eq!(day_load(&steady(150, 10), Some(187.0), 61.0, false), None);
++    }
++
++    #[test]
++    fn day_match_recovers_each_injected_curve() {
++        for (a, b, seed) in [(18.0, 12.0, 3), (30.0, 60.0, 11), (12.0, 4.0, 29)] {
++            let mut r = Rng(seed);
++            let mut draw = |n: usize| (0..n).map(|_| 5.0 + 90.0 * r.unit()).collect::<Vec<f64>>();
++            let (export_loads, strap_loads) = (draw(400), draw(400));
++            let export: Vec<f64> = export_loads.iter().map(|&l| log_curve(l, a, b)).collect();
++            let curve = match_day_strain(&strap_loads, &export).result.unwrap();
++            assert!(curve.accepted);
++            for load in [10.0, 40.0, 80.0] {
++                let (got, want) = (log_curve(load, curve.a, curve.b), log_curve(load, a, b));
++                assert!((got - want).abs() < 4.0, "load {load}: {got} vs {want}");
++            }
++        }
++    }
++
++    #[test]
++    fn day_match_needs_enough_days_and_a_spread_it_can_follow() {
++        let export: Vec<f64> = (0..60).map(|i| 20.0 + f64::from(i)).collect();
++        let few = match_day_strain(&[10.0; 12], &export);
++        assert_eq!((few.strap_days, few.export_days), (12, 60));
++        assert!(few.result.is_none());
++        // Strap days that all carry the same load cannot reproduce a wide spread of strain.
++        assert!(!match_day_strain(&[10.0; 60], &export).result.unwrap().accepted);
++    }
++
++    #[test]
++    fn fitted_day_strain_follows_the_curve_and_keeps_the_data_gates() {
++        let hr = steady(118, 3600);
++        let load = day_load(&hr, Some(187.0), 61.0, false).unwrap();
++        let fitted = day_strain_fitted(&hr, Some(187.0), 61.0, false, 20.0, 30.0).unwrap();
++        assert!((fitted - log_curve(load, 20.0, 30.0)).abs() < 0.01);
++        assert_eq!(day_strain_fitted(&hr[..10], Some(187.0), 61.0, false, 20.0, 30.0), None);
++        assert_eq!(day_strain_fitted(&hr, Some(187.0), 61.0, false, 0.0, 30.0), None);
++    }
 +}
 diff --git a/crates/physio-algo/src/recovery_drivers.rs b/crates/physio-algo/src/recovery_drivers.rs
 index 3ca277c..1829cdc 100644
@@ -784,6 +922,208 @@ index 3ca277c..1829cdc 100644
  }
  
  #[cfg(test)]
+diff --git a/crates/physio-algo/src/sleep/mod.rs b/crates/physio-algo/src/sleep/mod.rs
+index a9fb6e5..6d923b9 100644
+--- a/crates/physio-algo/src/sleep/mod.rs
++++ b/crates/physio-algo/src/sleep/mod.rs
+@@ -35,6 +35,7 @@ pub mod pipeline;
+ pub mod posture;
+ pub mod posterior;
+ mod refine;
++mod settle;
+ pub mod resp_features;
+ pub mod sequence;
+ pub mod tanv1;
+@@ -48,6 +49,7 @@ pub use detect::{band_in_bed_window, detect_sessions, detect_sessions_with, effi
+     DetectedSpan, BAND_STATE_AWAKE, BAND_STATE_EMERGING, BAND_STATE_SETTLED, DAYTIME_BAND_END_HOUR,
+     DAYTIME_BAND_START_HOUR, MAX_GAP_MIN, SPARSE_GRAVITY_SPAN_FRAC};
+ pub use common::flatten_rr;
++pub use settle::is_idle_daytime;
+ pub use v2::{emissions_prepared as emissions_v2, epoch_starts as epoch_starts_v2, prepare as prepare_v2,
+     segments_of as segments_v2, stage as stage_v2, stage_prepared as stage_v2_prepared,
+     emission_terms, resp_regularity, stage_with as stage_v2_with, weights_of, Terms, WEIGHT_NAMES, viterbi as decode_v2, Prepared, DEEP_GATE_THRESH,
+@@ -124,6 +126,8 @@ pub fn analyze_with(streams: &SleepStreams, engine: Engine) -> Vec<Session> {
+         }
+     }
+     beats.sort_by_key(|b| b.0);
++    let rhr: Vec<crate::resting_hr::HrSample> =
++        streams.hr.iter().map(|h| crate::resting_hr::HrSample { ts: h.ts, bpm: h.bpm as i32 }).collect();
+ 
+     let mut out = Vec::with_capacity(spans.len());
+     for span in spans {
+@@ -135,15 +139,25 @@ pub fn analyze_with(streams: &SleepStreams, engine: Engine) -> Vec<Session> {
+             accel: streams.accel.clone(),
+         };
+         let (segments, unscored) = stage_engine(&input, &streams.steps, engine);
+-        let efficiency = detect::efficiency(span.start, span.end, &segments);
+-        let avg_hrv = HrvReadiness::windowed_avg_hrv(span.start as u32, span.end as u32, &beats);
+-        let motion_grid = detect::session_epoch_motion(span.start, span.end, &streams.accel);
+-        let sleep_state_grid = detect::session_epoch_sleep_state(span.start, span.end, &streams.band_sleep_state);
++        let (start, end) = settle::settled_bounds(span.start, span.end, &segments);
++        let (segments, unscored) = (settle::clip(segments, start, end), settle::clip_spans(unscored, start, end));
++        if is_idle_daytime(start, end, streams.tz_offset_s, &segments) {
++            continue;
++        }
++        let resting_hr = if (start, end) == (span.start, span.end) {
++            span.resting_hr
++        } else {
++            crate::resting_hr::session_resting_hr(start, end, &rhr)
++        };
++        let efficiency = detect::efficiency(start, end, &segments);
++        let avg_hrv = HrvReadiness::windowed_avg_hrv(start as u32, end as u32, &beats);
++        let motion_grid = detect::session_epoch_motion(start, end, &streams.accel);
++        let sleep_state_grid = detect::session_epoch_sleep_state(start, end, &streams.band_sleep_state);
+         out.push(Session {
+-            start: span.start,
+-            end: span.end,
++            start,
++            end,
+             efficiency,
+-            resting_hr: span.resting_hr,
++            resting_hr,
+             avg_hrv,
+             segments,
+             motion_grid,
+diff --git a/crates/physio-algo/src/sleep/settle.rs b/crates/physio-algo/src/sleep/settle.rs
+new file mode 100644
+index 0000000..1c7bc3b
+--- /dev/null
++++ b/crates/physio-algo/src/sleep/settle.rs
+@@ -0,0 +1,134 @@
++//! Tidies a staged span: hours of lying still awake are cut off its ends, and a daytime span that
++//! barely slept is not a sleep. Runs after staging, from [`super::analyze_with`].
++
++use super::detect::{self, Period};
++use super::{SleepStage, StageSegment};
++
++const MIN_NAP_ASLEEP_S: i64 = 30 * 60;
++const MIN_NAP_EFFICIENCY: f64 = 0.5;
++/// A half hour with this much sleep in it marks where the night really starts or ends.
++const SOLID_WINDOW_S: i64 = 30 * 60;
++const SOLID_ASLEEP_S: i64 = 24 * 60;
++const SOLID_STEP_S: i64 = 60;
++/// Only an edge longer than this is cut, so ordinary lying awake stays in the night.
++const RUNAWAY_EDGE_S: i64 = 2 * 60 * 60;
++const KEEP_BEFORE_S: i64 = 30 * 60;
++const KEEP_AFTER_S: i64 = 15 * 60;
++
++fn asleep(segments: &[StageSegment]) -> impl Iterator<Item = &StageSegment> {
++    segments.iter().filter(|s| s.stage != SleepStage::Wake)
++}
++
++fn asleep_s(segments: &[StageSegment], from: i64, to: i64) -> i64 {
++    asleep(segments).map(|s| (s.end.min(to) - s.start.max(from)).max(0)).sum()
++}
++
++/// True when the span centres on local daytime and holds almost no sleep: sitting still, not a nap.
++pub fn is_idle_daytime(start: i64, end: i64, tz_offset_s: i64, segments: &[StageSegment]) -> bool {
++    let slept = asleep_s(segments, start, end);
++    detect::is_daytime_center(Period { is_sleep: true, start, end }, tz_offset_s)
++        && slept < MIN_NAP_ASLEEP_S
++        && (slept as f64) < MIN_NAP_EFFICIENCY * (end - start) as f64
++}
++
++/// `[start, end]` with a runaway edge cut to a short lie-in: more than two hours before the first, or
++/// after the last, half hour of mostly sleep. Unchanged when there is no such half hour.
++pub(super) fn settled_bounds(start: i64, end: i64, segments: &[StageSegment]) -> (i64, i64) {
++    let windows = (0..=(end - start - SOLID_WINDOW_S).div_euclid(SOLID_STEP_S))
++        .map(|i| start + i * SOLID_STEP_S);
++    let solid = |t: &i64| asleep_s(segments, *t, *t + SOLID_WINDOW_S) >= SOLID_ASLEEP_S;
++    let Some(first) = windows.clone().find(solid) else { return (start, end) };
++    let last = windows.rev().find(solid).unwrap_or(first);
++
++    let onset = asleep(segments).filter(|s| s.end > first).map(|s| s.start.max(first)).min();
++    let last_end = last + SOLID_WINDOW_S;
++    let waking = asleep(segments).filter(|s| s.start < last_end).map(|s| s.end.min(last_end)).max();
++    let (onset, waking) = (onset.unwrap_or(start), waking.unwrap_or(end));
++
++    let from = if onset - start > RUNAWAY_EDGE_S { onset - KEEP_BEFORE_S } else { start };
++    let to = if end - waking > RUNAWAY_EDGE_S { waking + KEEP_AFTER_S } else { end };
++    (from, to)
++}
++
++/// The spans of `segments` that fall inside `[start, end]`, cut to it.
++pub(super) fn clip(segments: Vec<StageSegment>, start: i64, end: i64) -> Vec<StageSegment> {
++    segments
++        .into_iter()
++        .map(|s| StageSegment { start: s.start.max(start), end: s.end.min(end), stage: s.stage })
++        .filter(|s| s.end > s.start)
++        .collect()
++}
++
++/// [`clip`] for the unscored `(start, end)` spans.
++pub(super) fn clip_spans(spans: Vec<(i64, i64)>, start: i64, end: i64) -> Vec<(i64, i64)> {
++    spans.into_iter().map(|(s, e)| (s.max(start), e.min(end))).filter(|(s, e)| e > s).collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const H: i64 = 3600;
++    const M: i64 = 60;
++
++    /// Back-to-back runs from `start`: `(minutes, asleep)`.
++    fn night(start: i64, runs: &[(i64, bool)]) -> (i64, Vec<StageSegment>) {
++        let mut t = start;
++        let segments = runs
++            .iter()
++            .map(|&(min, sleeping)| {
++                let stage = if sleeping { SleepStage::Light } else { SleepStage::Wake };
++                let seg = StageSegment { start: t, end: t + min * M, stage };
++                t += min * M;
++                seg
++            })
++            .collect();
++        (t, segments)
++    }
++
++    #[test]
++    fn a_still_morning_after_the_night_is_cut_to_a_short_lie_in() {
++        let (end, segments) = night(0, &[(20, false), (420, true), (7 * 60, false), (10, true), (60, false)]);
++        let (from, to) = settled_bounds(0, end, &segments);
++        assert_eq!((0, (20 + 420 + 15) * M), (from, to), "a ten minute doze is not a second night");
++        let cut = clip(segments, from, to);
++        assert_eq!(to, cut.last().unwrap().end);
++        assert_eq!(420 * M, asleep_s(&cut, from, to));
++    }
++
++    #[test]
++    fn a_still_evening_before_the_night_is_cut_to_half_an_hour() {
++        let (end, segments) = night(0, &[(200, false), (400, true)]);
++        assert_eq!((170 * M, end), settled_bounds(0, end, &segments));
++    }
++
++    #[test]
++    fn ordinary_lying_awake_and_a_broken_night_are_left_alone() {
++        for runs in [
++            &[(100, false), (400, true), (110, false)][..],
++            &[(10, false), (120, true), (180, false), (200, true), (10, false)][..],
++            &[(10, false), (300, true), (150, false), (40, true), (20, false)][..],
++        ] {
++            let (end, segments) = night(0, runs);
++            assert_eq!((0, end), settled_bounds(0, end, &segments), "{runs:?}");
++        }
++    }
++
++    #[test]
++    fn a_span_with_no_solid_sleep_keeps_its_bounds() {
++        let (end, segments) = night(0, &[(200, false), (10, true), (200, false)]);
++        assert_eq!((0, end), settled_bounds(0, end, &segments));
++        assert_eq!((0, 20 * M), settled_bounds(0, 20 * M, &segments));
++    }
++
++    #[test]
++    fn a_still_afternoon_with_hardly_any_sleep_is_not_a_nap() {
++        let (end, segments) = night(14 * H, &[(40, false), (14, true), (46, false)]);
++        assert!(is_idle_daytime(14 * H, end, 0, &segments));
++        assert!(!is_idle_daytime(14 * H, end, 10 * H, &segments), "the same span at local midnight stays");
++        let (end, nap) = night(14 * H, &[(20, false), (50, true), (20, false)]);
++        assert!(!is_idle_daytime(14 * H, end, 0, &nap), "fifty minutes asleep is a nap");
++        let (end, short) = night(14 * H, &[(2, false), (25, true), (3, false)]);
++        assert!(!is_idle_daytime(14 * H, end, 0, &short), "a short efficient nap stays");
++    }
++}
 diff --git a/crates/physio-algo/src/strain.rs b/crates/physio-algo/src/strain.rs
 index d4c16e8..0da95ac 100644
 --- a/crates/physio-algo/src/strain.rs
@@ -862,11 +1202,11 @@ index 73db242..58f69a1 100644
  mod tests {
 diff --git a/crates/whoop-ffi/src/personal_api.rs b/crates/whoop-ffi/src/personal_api.rs
 new file mode 100644
-index 0000000..0f9feff
+index 0000000..0746204
 --- /dev/null
 +++ b/crates/whoop-ffi/src/personal_api.rs
-@@ -0,0 +1,153 @@
-+//! The wearer's own fit of recovery and strain to their WHOOP export, and the two scores read from it.
+@@ -0,0 +1,206 @@
++//! The wearer's own fit of recovery and strain to their WHOOP export, and the scores read from it.
 +
 +use physio_algo::personal_fit;
 +
@@ -1019,3 +1359,74 @@ index 0000000..0f9feff
 +    let fit = personal_fit::StrainFit { a: fit.a, b: fit.b, max_hr: fit.max_hr };
 +    personal_fit::strain_fitted(&to_hr(hr), max_hr, resting_hr, &fit)
 +}
++
++/// The matched daily strain curve.
++#[derive(uniffi::Record)]
++pub struct DayStrainFitInfo {
++    pub a: f64,
++    pub b: f64,
++}
++
++/// Both sides of the daily match; strain medians are 0-100.
++#[derive(uniffi::Record)]
++pub struct DayStrainMatchInfo {
++    pub strap_days: u32,
++    pub export_days: u32,
++    pub days_needed: u32,
++    pub typical_export: Option<f64>,
++    pub typical_fitted: Option<f64>,
++    pub accepted: bool,
++    pub fit: Option<DayStrainFitInfo>,
++}
++
++/// One day's load for [`match_day_strain`]; `None` under the standard score's data gates.
++#[uniffi::export]
++pub fn day_strain_load(hr: Vec<HrTick>, max_hr: Option<f64>, resting_hr: f64, female: bool) -> Option<f64> {
++    personal_fit::day_load(&to_hr(hr), max_hr, resting_hr, female)
++}
++
++/// Matches the daily curve's spread over strap days to the export's day strain (0-100).
++#[uniffi::export]
++pub fn match_day_strain(loads: Vec<f64>, export_strain: Vec<f64>) -> DayStrainMatchInfo {
++    let matched = personal_fit::match_day_strain(&loads, &export_strain);
++    let curve = matched.result;
++    DayStrainMatchInfo {
++        strap_days: matched.strap_days as u32,
++        export_days: matched.export_days as u32,
++        days_needed: personal_fit::MIN_MATCH_DAYS as u32,
++        typical_export: curve.map(|c| c.typical_export),
++        typical_fitted: curve.map(|c| c.typical_fitted),
++        accepted: curve.is_some_and(|c| c.accepted),
++        fit: curve.map(|c| DayStrainFitInfo { a: c.a, b: c.b }),
++    }
++}
++
++/// One day's strain on the matched curve.
++#[uniffi::export]
++pub fn strain_score_day_fitted(
++    hr: Vec<HrTick>,
++    max_hr: Option<f64>,
++    resting_hr: f64,
++    female: bool,
++    fit: DayStrainFitInfo,
++) -> Option<f64> {
++    personal_fit::day_strain_fitted(&to_hr(hr), max_hr, resting_hr, female, fit.a, fit.b)
++}
+diff --git a/crates/whoop-ffi/src/sleep_api.rs b/crates/whoop-ffi/src/sleep_api.rs
+index a150aa9..6111d94 100644
+--- a/crates/whoop-ffi/src/sleep_api.rs
++++ b/crates/whoop-ffi/src/sleep_api.rs
+@@ -157,6 +157,13 @@ pub fn sleep_efficiency(start: i64, end: i64, stages: Vec<SleepSegment>) -> Opti
+     (e > 0.0).then_some(e)
+ }
+ 
++/// True for a stored session that is only daytime sitting-still: the rule new detections drop. Empty
++/// stages read false, so a session nobody staged is never named.
++#[uniffi::export]
++pub fn sleep_is_idle_daytime(start: i64, end: i64, tz_offset_s: i64, stages: Vec<SleepSegment>) -> bool {
++    !stages.is_empty() && sleep::is_idle_daytime(start, end, tz_offset_s, &to_stage_segments(stages))
++}
++
+ /// Tri-state nap verdict.
+ #[derive(uniffi::Enum)]
+ pub enum NapVerdictInfo {

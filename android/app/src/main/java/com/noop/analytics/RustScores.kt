@@ -210,6 +210,19 @@ internal object RustScores {
         denominator: Double,
     ): Double? = uniffi.whoop_ffi.strainScore(hrTicks(hr), maxHR, restingHR, method(method), sex, denominator)
 
+    /** One day's strain: the wearer's matched curve when on, else the standard Edwards score. */
+    fun dayStrain(hr: List<HrSample>, maxHR: Double?, restingHR: Double, sex: String): Double? {
+        val fit = PersonalFit.dayStrain
+            ?: return strain(hr, maxHR, restingHR, StrainScorer.Method.EDWARDS, sex, StrainScorer.strainDenominator)
+        return uniffi.whoop_ffi.strainScoreDayFitted(hrTicks(hr), maxHR, restingHR, isFemale(sex), fit)
+    }
+
+    /** One day's load, the input to the daily strain match. */
+    fun dayStrainLoad(hr: List<HrSample>, maxHR: Double?, restingHR: Double, sex: String): Double? =
+        uniffi.whoop_ffi.dayStrainLoad(hrTicks(hr), maxHR, restingHR, isFemale(sex))
+
+    private fun isFemale(sex: String): Boolean = sex.startsWith("f", ignoreCase = true)
+
     /** One workout's strain: the wearer's fit when one is on, else the standard Edwards score. */
     fun workoutStrain(hr: List<HrSample>, maxHR: Double?, restingHR: Double, sex: String): Double? {
         val fit = PersonalFit.strain
@@ -429,6 +442,10 @@ internal object RustScores {
      *  reclipped first. Null when the window is empty or nothing is asleep. */
     fun sleepEfficiency(start: Long, end: Long, segments: List<SleepSegment>): Double? =
         uniffi.whoop_ffi.sleepEfficiency(start, end, segments)
+
+    /** True for a stored session that is only daytime sitting-still, by the rule detection drops. */
+    fun isIdleDaytimeSleep(start: Long, end: Long, tzOffsetSeconds: Long, segments: List<SleepSegment>): Boolean =
+        uniffi.whoop_ffi.sleepIsIdleDaytime(start, end, tzOffsetSeconds, segments)
 
     // ── Steps (5/MG cumulative motion counter) ───────────────────────────────
 

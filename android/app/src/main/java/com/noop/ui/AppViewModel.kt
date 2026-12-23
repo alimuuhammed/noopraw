@@ -757,6 +757,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     flagSet = { NoopPrefs.setEffortRescoreDone(appContext) },
                 )
             }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
+            // One-shot: re-score the recent weeks so stored nights carry whole-night HRV.
+            if (!NoopPrefs.nightHrvRescoreDone(appContext) && rescoreAfterEdit(maxDays = 40)) {
+                NoopPrefs.setNightHrvRescoreDone(appContext)
+            }
             while (isActive) {
                 // RE-POLLUTION: a sync since the last tick may have flagged a re-heal (its ingest gate
                 // dropped bad-clock records). Re-run the purge BEFORE this tick's rescore so the affected days
@@ -875,7 +879,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                     .active(com.noop.testcentre.TestDomain.HRV))
                                 { line -> ble.externalLog(line, com.noop.testcentre.TestDomain.HRV) }
                             else null,
-                        // nightly HRV over deep-sleep windows only when the user picked WHOOP-style.
                     )
                     // analyzeRecent now hops to Dispatchers.Default; a scope cancellation surfaces as a
                     // CancellationException that runCatching would otherwise swallow, breaking the loop's
@@ -1333,9 +1336,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rescoreForPersonalFit()
     }
 
-    /** Re-scores the recent days after a fit run, so an already-enabled fit takes effect at once. */
+    /** Re-scores the strap days a fit covers, so an already-enabled fit takes effect at once. */
     fun rescoreForPersonalFit() {
-        viewModelScope.launch { rescoreAfterEdit() }
+        viewModelScope.launch { rescoreAfterEdit(maxDays = PersonalFit.WINDOW_DAYS) }
     }
 
     /**
@@ -1349,12 +1352,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * a failure here just leaves the loop to catch up; never throws into the edit caller. CancellationException
      * is rethrown so a ViewModel teardown mid-edit isn't swallowed (matches the loop's handling).
      */
-    private suspend fun rescoreAfterEdit() {
-        runCatching {
+    private suspend fun rescoreAfterEdit(maxDays: Int = 21): Boolean {
+        return runCatching {
             IntelligenceEngine.analyzeRecent(
                 repo = repository,
                 profile = currentProfile(),
                 importedDeviceId = deviceId,
+                maxDays = maxDays,
                 maxHROverride = profileStore.hrMaxOverride
                     .takeIf { it > 0 }?.toDouble(),
                 ownerSource = RegistryDayOwnerSource(noopApp.deviceRegistry),
@@ -1371,11 +1375,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 recoveryEpoch = repo.effectiveBaselineEpoch(
                     NoopPrefs.of(appContext).getLong(Baselines.recoveryBaselineEpochKey, 0L).toDouble(),
                 ),
-                // keep the HRV window consistent with the 15-min loop — without this a sleep edit
-                // would re-score + persist every night's HRV over the WHOLE night, silently overwriting the
-                // deep-window value (the "deep sleep window changes nothing" bug).
             )
-        }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
+        }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }.isSuccess
     }
 
     /** Re-read every source + the dismissed markers and republish [workouts]. */
@@ -1640,6 +1641,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Restart the connected strap (user-initiated, confirmation-gated in DevicesScreen). Non-destructive —
      *  the strap keeps its data and re-advertises after boot; NOOP auto-reconnects. See WhoopBleClient.rebootStrap. */
     fun rebootStrap() = ble.rebootStrap()
+
+    /** Switches the strap's heart-rate broadcast off; the outcome lands in [live]. */
+    fun turnOffBroadcastHr() = ble.turnOffBroadcastHr()
 
     /** Tell the strap which wrist it is worn on (user-initiated from the device menu) and remember the
      *  side locally, so the menu can show what was last written. See WhoopBleClient.selectWrist. */

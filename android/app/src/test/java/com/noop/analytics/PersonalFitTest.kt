@@ -2,6 +2,7 @@ package com.noop.analytics
 
 import com.noop.data.DailyMetric
 import com.noop.data.WorkoutRow
+import com.noop.ui.daySummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,5 +61,27 @@ class PersonalFitTest {
         val manual = workouts().map { it.copy(source = "manual") }
 
         assertTrue(PersonalFit.referenceWorkouts(manual).isEmpty())
+    }
+
+    @Test
+    fun theDailyMatchReadsOnlyTheNewestExportDays() {
+        val days = (0 until 150).map { i ->
+            DailyMetric(deviceId = "my-whoop", day = LocalDate.ofEpochDay(20000L + i).toString(), strain = i / 2.0)
+        }
+
+        val reference = PersonalFit.referenceStrain(days.reversed())
+
+        assertEquals(120, reference.size)
+        assertEquals(15.0, reference.first(), 0.0)
+    }
+
+    @Test
+    fun theDailyVerdictSaysWhatATypicalDayReadsThreeWays() {
+        val day = PersonalFit.DayOutcome(80, 120, 30, 50.0, 10.0, 40.0, accepted = true)
+
+        assertEquals(
+            "Daily Strain: typical day 10.5 on WHOOP, 8.4 calibrated, 2.1 standard (80 days).",
+            daySummary(day, 0.21),
+        )
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.analytics.Baselines
 import com.noop.analytics.CalendarDay
+import com.noop.analytics.RustScores
 import com.noop.analytics.StrainScorer
 import com.noop.data.DailyMetric
 import com.noop.data.WhoopRepository
@@ -192,11 +193,11 @@ internal fun rememberWhoopHomeState(viewModel: AppViewModel, dayOffset: Int): Wh
                 val hr = viewModel.repo.hrSamplesUnion(start, now)
                 val maxHr = profile.hrMaxOverride.takeIf { it > 0 }?.toDouble()
                     ?: if (profile.age > 0) StrainScorer.tanakaHRmax(profile.ageYears) else null
-                StrainScorer.strain(
-                    hr = hr,
-                    maxHR = maxHr,
-                    restingHR = metric?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR,
-                    sex = profile.sex,
+                RustScores.dayStrain(
+                    hr,
+                    maxHr,
+                    metric?.restingHr?.toDouble() ?: StrainScorer.defaultRestingHR,
+                    profile.sex,
                 )
             }.getOrNull()
         }

@@ -765,11 +765,11 @@ object IntelligenceEngine {
                     "matched=${res.sleepSessions.size} " +
                     "source=${daySourceToken(daily.day, importedWhoopDays, appleHealthDays)}",
             )
-            // One line per scored night with the computed HRV value. `avgHrv=nil` when the night has no
-            // detected deep sleep, so the deep window forms no bucket. Rounded ms only, PII-free.
+            // One line per scored night with the computed HRV value. `avgHrv=nil` when no window of the
+            // night has enough clean beats. Rounded ms only, PII-free.
             val hrvLog = daily.avgHrv?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "nil"
             val hrvRefused = daily.hrvDupCoverage?.let { " refused=duplicatedBeats coverage=${String.format(java.util.Locale.US, "%.2f", it)}" } ?: ""
-            diag("hrv day=${daily.day} window=deep avgHrv=$hrvLog$hrvRefused")
+            diag("hrv day=${daily.day} window=night avgHrv=$hrvLog$hrvRefused")
             // ── CAPTURE-B: universal dayOwner self-diagnostic ──
             // One line per scored day, tagged .universal, regardless of which test mode is on: readId is
             // the owner the day was read+scored from, writeActiveId is the registry's active id — a
@@ -913,6 +913,9 @@ object IntelligenceEngine {
         val healDroppedCount = healOverlappingSessions(
             repo, computedId, windowStart, nowSeconds, tzOffsetSeconds, oldestDay, newestDay, keptStarts, diag,
         )
+        val idleDroppedCount = dropIdleDaytimeSessions(
+            repo, computedId, windowStart, nowSeconds, tzOffsetSeconds, oldestDay, newestDay, diag,
+        )
         // Make re-detection idempotent across runs: clear the prior computed detected workouts
         // in the scored window (a bout's startTs can drift as more HR arrives, which would
         // otherwise orphan stale rows under the (deviceId,startTs,sport) key), then re-insert.
@@ -924,7 +927,45 @@ object IntelligenceEngine {
         // under-sampled ones from that denser data.
         rescoreManualWorkouts(repo, profile, importedDeviceId, maxHROverride, nowSeconds)
 
-        return out to healDroppedCount
+        return out to (healDroppedCount + idleDroppedCount)
+    }
+
+    /**
+     * Deletes stored computed sessions that are only daytime sitting-still, which detection no longer
+     * returns. Row only, and edited nights are never touched.
+     */
+    private suspend fun dropIdleDaytimeSessions(
+        repo: WhoopRepository,
+        computedId: String,
+        windowStart: Long,
+        nowSeconds: Long,
+        tzOffsetSeconds: Long,
+        oldestDay: String,
+        newestDay: String,
+        diag: (String) -> Unit,
+    ): Int {
+        val idle = repo.sleepSessions(computedId, windowStart, nowSeconds, 4000).filter {
+            !it.userEdited &&
+                AnalyticsEngine.dayString(it.effectiveEndTs, tzOffsetSeconds) in oldestDay..newestDay &&
+                RustScores.isIdleDaytimeSleep(it.startTs, it.endTs, tzOffsetSeconds, storedSegments(it.stagesJSON))
+        }
+        for (stale in idle) repo.deleteSleepSessionRowOnly(stale)
+        if (idle.isNotEmpty()) diag("Sleep: removed ${idle.size} stored daytime session(s) that were only sitting still.")
+        return idle.size
+    }
+
+    /** The stored hypnogram's segments; empty for the minute-total shapes and anything unreadable. */
+    internal fun storedSegments(stagesJSON: String?): List<uniffi.whoop_ffi.SleepSegment> {
+        if (stagesJSON == null) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(stagesJSON)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                uniffi.whoop_ffi.SleepSegment(
+                    o.getLong("start"), o.getLong("end"), SleepStageTotals.ffiStage(o.getString("stage")),
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
 

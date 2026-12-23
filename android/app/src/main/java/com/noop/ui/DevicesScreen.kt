@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.analytics.RustScores
+import com.noop.ble.BroadcastHrStatus
 import com.noop.ble.LiveState
 import com.noop.ble.SourceCoordinator
 import com.noop.data.DeviceStatus
@@ -156,6 +157,16 @@ fun DevicesScreen(
 
         // Sync now — the strap-history sync control (moved out of Health; it belongs with the devices).
         item { SyncStatusSection(vm = viewModel, onSyncNow = { viewModel.syncNow() }) }
+
+        if (activeDevices.any { SourceCoordinator.isWhoop(it) }) {
+            item {
+                BroadcastHrCard(
+                    status = live.broadcastHr,
+                    canRun = live.connected && live.whoop5Detected,
+                    onTurnOff = { viewModel.turnOffBroadcastHr() },
+                )
+            }
+        }
 
         items(activeDevices) { device ->
             DeviceCard(
@@ -380,6 +391,42 @@ fun DevicesScreen(
 }
 
 // MARK: - Device card
+
+/** Switches the strap's heart-rate broadcast off and says what the strap reports. */
+@Composable
+private fun BroadcastHrCard(status: BroadcastHrStatus?, canRun: Boolean, onTurnOff: () -> Unit) {
+    NoopCard {
+        Column(verticalArrangement = Arrangement.spacedBy(Metrics.space8)) {
+            Text("Heart rate broadcast", style = NoopType.headline, color = Palette.textPrimary)
+            Text(
+                "Lets gym machines and other apps read your heart rate from the strap. It drains the strap battery.",
+                style = NoopType.footnote,
+                color = Palette.textTertiary,
+            )
+            status?.let { Text(broadcastHrText(it), style = NoopType.subhead, color = Palette.textSecondary) }
+            NoopButton(
+                text = "Turn off broadcast",
+                kind = NoopButtonKind.Secondary,
+                fullWidth = true,
+                enabled = canRun && status != BroadcastHrStatus.CHECKING,
+                onClick = onTurnOff,
+            )
+            if (!canRun) {
+                Text("Connect your WHOOP 5.0 or MG first.", style = NoopType.footnote, color = Palette.textTertiary)
+            }
+        }
+    }
+}
+
+private fun broadcastHrText(status: BroadcastHrStatus): String = when (status) {
+    BroadcastHrStatus.CHECKING -> "Checking the strap…"
+    BroadcastHrStatus.ALREADY_OFF -> "Broadcast was already off."
+    BroadcastHrStatus.TURNED_OFF -> "Broadcast was on. It is now off."
+    BroadcastHrStatus.OFF -> "Broadcast is off."
+    BroadcastHrStatus.STILL_ON -> "The strap still reports broadcast on."
+    BroadcastHrStatus.UNCONFIRMED -> "Sent, but the strap did not confirm. Try again."
+    BroadcastHrStatus.NOT_CONNECTED -> "Connect your strap first."
+}
 
 /** One paired device as a [NoopCard]: name, brand·model, a state pill, last-seen, and a per-device
  * actions menu. The active device is tinted with the accent (WHOOP blue) and carries an "Active" pill. */

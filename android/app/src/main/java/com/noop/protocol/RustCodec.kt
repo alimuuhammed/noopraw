@@ -108,6 +108,9 @@ object RustCodec {
     /** SET_ADVERTISING_NAME (WHOOP 4.0 strap rename; the name is clamped to 24 UTF-8 bytes in-codec). */
     fun advertisingNameFrame(seq: Int, name: String): ByteArray = gen4.advertisingNameFrame(seq.toUByte(), name)
 
+    /** SET_DEVICE_CONFIG that switches the 5/MG heart-rate broadcast off. */
+    fun broadcastHrOffFrame(seq: Int): ByteArray = gen5.broadcastHrFrame(seq.toUByte(), false)
+
     /** SET_CONFIG for one named 5/MG feature flag (the R22 sequence). */
     fun setConfigFrame(seq: Int, name: String, value: Int): ByteArray =
         gen5.setConfigFrame(seq.toUByte(), name, value.toUByte())

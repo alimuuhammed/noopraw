@@ -145,6 +145,8 @@ enum class CommandNumber(val rawValue: Int) {
     // which makes the strap advertise its HR as a standard 0x180D BLE sensor. Validated on real
     // hardware (paired on a Garmin Edge 840). Reversible; gated behind the broadcast-HR opt-in.
     SET_DEVICE_CONFIG(119),
+    // Reads one device-config value back; used to check the broadcast-HR flag.
+    GET_DEVICE_CONFIG_VALUE(121),
     START_RAW_DATA(81),
     STOP_RAW_DATA(82),
     STOP_HAPTICS(122),

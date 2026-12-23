@@ -39,6 +39,7 @@ import com.noop.data.standardRrRows
 import com.noop.protocol.BackfillCaptureJsonl
 import com.noop.protocol.BackfillCaptureRecord
 import com.noop.protocol.BackfillCaptureSummary
+import com.noop.protocol.BroadcastHr
 import com.noop.protocol.CommandNumber
 import com.noop.protocol.DeviceFamily
 import com.noop.protocol.HapticClock
@@ -80,6 +81,9 @@ import uniffi.whoop_ffi.Gen
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
+
+/** What the heart-rate broadcast check found or did. */
+enum class BroadcastHrStatus { CHECKING, ALREADY_OFF, TURNED_OFF, OFF, STILL_ON, UNCONFIRMED, NOT_CONNECTED }
 
 /** What [WhoopBleClient.renameStrap] did with a name. [message] is the user-facing wording, and is
  *  also what lands in [LiveState.renameStatus], so the two can never drift apart. */
@@ -173,6 +177,8 @@ data class LiveState(
     /** Wording of the last strap-rename attempt, the [StrapRename] the Devices rename returned.
      *  Replaced by the next attempt. */
     val renameStatus: String? = null,
+    /** Outcome of the last heart-rate broadcast check; null before one ran. */
+    val broadcastHr: BroadcastHrStatus? = null,
     /** True while actively scanning for the strap (so the UI can show "Searching…"). */
     val scanning: Boolean = false,
     /** Human-readable reason for the current state (why it can't connect, what to try). */
@@ -496,6 +502,8 @@ class WhoopBleClient(
 
         /** Give up a scan after this long with no strap found, and tell the user why. */
         private const val SCAN_TIMEOUT_MS = 20_000L
+        private const val BROADCAST_REPLY_MS = 5_000L
+        private const val BROADCAST_SETTLE_MS = 300L
         /** Rotate to the other WHOOP family after this long with no discovery, in case the persisted
          *  preference went stale after an update/restore. */
         private const val SCAN_FALLBACK_DELAY_MS = 8_000L
@@ -1373,10 +1381,6 @@ class WhoopBleClient(
                         recoveryEpoch = repository.effectiveBaselineEpoch(
                             NoopPrefs.of(context).getLong(Baselines.recoveryBaselineEpochKey, 0L).toDouble(),
                         ),
-                        // Nightly HRV over deep-sleep windows only when the user picked WHOOP-style. Read
-                        // here (the analytics layer is Context-free) and thread it down, like baselineEpoch
-                        // above — otherwise this pass would recompute over the WHOLE night, overwriting the
-                        // deep-window value the UI loop wrote.
                         // Route the engine's per-day diagnostics (incl. the RHR floor-vs-mean line) into
                         // THIS sync's strap log, so a report comparing NOOP's resting-HR floor against
                         // another app's night mean carries proof from the post-backfill pass too, not only
@@ -2130,9 +2134,9 @@ class WhoopBleClient(
 
     /**
      * The WHOOP 5/MG send allow-list. 5/MG uses puffin (CRC16) framing; the realtime-HR toggle is
-     * hardware-confirmed, the offload pair rides the same proven COMMAND frame, SET_CONFIG /
-     * SET_DEVICE_CONFIG are reversible deep-data / broadcast-HR opt-ins, and REBOOT_STRAP and
-     * SELECT_WRIST are user-initiated from the device menu. Everything else stays dropped on 5/MG.
+     * hardware-confirmed, the offload pair rides the same proven COMMAND frame, SET_CONFIG is the
+     * reversible deep-data opt-in, SET_DEVICE_CONFIG only passes while [turnOffBroadcastHr] writes
+     * "off", and REBOOT_STRAP and SELECT_WRIST are user-initiated. Everything else is dropped.
      * WHOOP 4.0 sends all.
      */
     private fun whoop5SendAllowed(cmd: CommandNumber): Boolean = when (cmd) {
@@ -2141,9 +2145,9 @@ class WhoopBleClient(
         CommandNumber.SET_CLOCK, CommandNumber.GET_CLOCK, CommandNumber.GET_DATA_RANGE,
         CommandNumber.SET_ALARM_TIME, CommandNumber.DISABLE_ALARM, CommandNumber.GET_ALARM_TIME,
         CommandNumber.REBOOT_STRAP, CommandNumber.SELECT_WRIST,
-        CommandNumber.GET_BATTERY_PACK_INFO -> true
+        CommandNumber.GET_BATTERY_PACK_INFO, CommandNumber.GET_DEVICE_CONFIG_VALUE -> true
         CommandNumber.SET_CONFIG -> puffinExperiment.isDeepDataEnabled
-        CommandNumber.SET_DEVICE_CONFIG -> false
+        CommandNumber.SET_DEVICE_CONFIG -> broadcastWriteArmed
         else -> false
     }
 
@@ -2423,6 +2427,58 @@ class WhoopBleClient(
         log("Strap rename: advertising name=${logSafeDeviceName(clamped)} ${if (queued) "written" else "NOT written, link refused it"}")
         _state.update { it.copy(renameStatus = outcome.message) }
         return outcome
+    }
+
+    // ── Heart-rate broadcast (5/MG): read the flag, switch it off, read it back. ──
+
+    private enum class BroadcastStep { IDLE, READING, VERIFYING }
+
+    private var broadcastStep = BroadcastStep.IDLE
+    private var broadcastRound = 0
+    private var broadcastWasOn = false
+    private var broadcastWriteArmed = false
+
+    /** Switches the strap's heart-rate broadcast off unless it already is, reading it back. */
+    fun turnOffBroadcastHr() {
+        if (connectedFamily != DeviceFamily.WHOOP5 || !_state.value.connected || !_state.value.bonded) {
+            _state.update { it.copy(broadcastHr = BroadcastHrStatus.NOT_CONNECTED) }
+            return
+        }
+        _state.update { it.copy(broadcastHr = BroadcastHrStatus.CHECKING) }
+        broadcastWasOn = false
+        readBroadcastFlag(BroadcastStep.READING)
+    }
+
+    private fun readBroadcastFlag(step: BroadcastStep) {
+        broadcastStep = step
+        val round = ++broadcastRound
+        send(CommandNumber.GET_DEVICE_CONFIG_VALUE, BroadcastHr.readRequest(), withResponse = true)
+        handler.postDelayed({ if (round == broadcastRound) onBroadcastFlag(null) }, BROADCAST_REPLY_MS)
+    }
+
+    /** One read's outcome on the main thread: the stored flag, or null when no readable reply came. */
+    private fun onBroadcastFlag(on: Boolean?) {
+        val step = broadcastStep
+        if (step == BroadcastStep.IDLE) return
+        broadcastStep = BroadcastStep.IDLE
+        broadcastRound++ // retires the pending timeout
+        log("Broadcast HR: ${step.name.lowercase()} flag=${on ?: "no answer"}")
+        if (step == BroadcastStep.READING && on != false) {
+            broadcastWasOn = on == true
+            broadcastWriteArmed = true
+            sendCommand(CommandNumber.SET_DEVICE_CONFIG, withResponse = true) { RustCodec.broadcastHrOffFrame(it) }
+            broadcastWriteArmed = false
+            handler.postDelayed({ readBroadcastFlag(BroadcastStep.VERIFYING) }, BROADCAST_SETTLE_MS)
+            return
+        }
+        val status = when {
+            on == null -> BroadcastHrStatus.UNCONFIRMED
+            on -> BroadcastHrStatus.STILL_ON
+            step == BroadcastStep.READING -> BroadcastHrStatus.ALREADY_OFF
+            broadcastWasOn -> BroadcastHrStatus.TURNED_OFF
+            else -> BroadcastHrStatus.OFF
+        }
+        _state.update { it.copy(broadcastHr = status) }
     }
 
     // Reboot (user-initiated, confirmation-gated).
@@ -3785,6 +3841,9 @@ class WhoopBleClient(
                 if (parsed.parsed["pack_absent"] == true) {
                     logPackReplyOnce(frame, present = false)
                     setPackPresence(false, "the strap answered with no pack")
+                }
+                if (connectedFamily == DeviceFamily.WHOOP5 && parsed.crcOk == true) {
+                    BroadcastHr.stored(frame)?.let { on -> handler.post { onBroadcastFlag(on) } }
                 }
                 val respCmd = parsed.parsed["resp_cmd"] as? String
                 val result = parsed.parsed["result"] as? String

@@ -1,8 +1,9 @@
 # Engine patch
 
 The app's calculations live in [whoop-rs](https://github.com/tanarchytan/whoop-rs) (PolyForm Noncommercial
-1.0.0). `personal-fit.patch` adds the opt-in fit of recovery and strain to the wearer's imported WHOOP
-export, on top of commit `69eebfc`. CI applies it and rebuilds the native libraries and Kotlin bindings.
+1.0.0). `personal-fit.patch` adds, on top of commit `69eebfc`, the opt-in fit of recovery and strain to the
+wearer's imported WHOOP export, and a cleanup of detected sleep. CI applies it and rebuilds the native
+libraries and Kotlin bindings.
 
 Build by hand:
 
@@ -13,12 +14,24 @@ git apply ../noopraw/engine/personal-fit.patch
 python3 tools/sync-jnilibs.py --sync --app-src ../noopraw/android/app/src
 ```
 
+## Sleep cleanup (always on)
+
+Applied after staging, to every newly analysed night:
+
+- A daytime session (centred 11:00-20:00) with under 30 minutes asleep and under 50 % efficiency is dropped:
+  sitting still, not a nap. The app also deletes such sessions already stored, unless they were edited.
+- More than two hours of wake before the first, or after the last, half hour that is at least 80 % asleep is
+  cut to 30 and 15 minutes. Wake in the middle of a night is left alone.
+
 ## How the fit decides
 
 - Recovery: a logistic over the same drivers as the shipped score, pulled toward the shipped weights.
-- Strain: `a·ln(1 + TRIMP/b)` on five heart-rate-reserve zones starting at 40 %. It applies to workouts
-  only: the export carries zone times per workout, not per day, so daily strain cannot be checked.
-- Each is trained on the older samples and judged on the newest 30 %. It is offered only when the mean
-  error against WHOOP drops by at least 1 point (0-100) and by more than its standard error.
+- Workout strain: `a·ln(1 + TRIMP/b)` on five heart-rate-reserve zones starting at 40 %.
+- Daily strain: each day's load is Banister TRIMP above 18 % of heart-rate reserve, on the same log curve.
+  The curve is fitted so that the percentiles of the strap days land on the percentiles of the export's day
+  strain. No day is paired with a day, so this sets the scale and cannot be verified day by day.
+  Needs 30 days on each side (a strap day needs 14 h of wear).
+- Recovery and workout strain are trained on the older samples and judged on the newest 30 %. Each is offered
+  only when the mean error against WHOOP drops by at least 1 point (0-100) and by more than its standard error.
 - Needs 30 scored days for recovery and 20 workouts with zone percentages for strain.
 - WHOOP's numbers are the reference, not a physiological ground truth.

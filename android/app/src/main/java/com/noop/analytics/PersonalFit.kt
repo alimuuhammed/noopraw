@@ -5,15 +5,18 @@ import com.noop.data.DailyMetric
 import com.noop.data.WhoopRepository
 import com.noop.data.WorkoutRow
 import com.noop.ui.NoopPrefs
+import com.noop.ui.ProfileStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.whoop_ffi.DayStrainFitInfo
 import uniffi.whoop_ffi.RecoveryFitInfo
 import uniffi.whoop_ffi.ReferenceDayInfo
 import uniffi.whoop_ffi.ReferenceWorkoutInfo
 import uniffi.whoop_ffi.StrainFitInfo
 import java.time.LocalDate
+import java.time.ZoneId
 
 /*
  * PersonalFit.kt — the wearer's opt-in fit of recovery and strain to their imported WHOOP history.
@@ -24,6 +27,11 @@ object PersonalFit {
     private const val KEY_ENABLED = "noop.personalFit.enabled"
     private const val IMPORTED = "my-whoop"
 
+    /** Days of strap history the daily match reads and a calibrated rescore covers. */
+    const val WINDOW_DAYS = 90
+    private const val REFERENCE_DAYS = 120
+    private const val MIN_WORN_MINUTES = 14 * 60
+
     /** The fits RustScores scores with; null while switched off or when that score's fit was refused. */
     @Volatile
     var recovery: RecoveryFitInfo? = null
@@ -33,6 +41,10 @@ object PersonalFit {
     var strain: StrainFitInfo? = null
         private set
 
+    @Volatile
+    var dayStrain: DayStrainFitInfo? = null
+        private set
+
     /** Held-out mean error against WHOOP, in 0-100 points. */
     data class Holdout(val test: Int, val maeStandard: Double, val maeFitted: Double, val accepted: Boolean)
 
@@ -40,14 +52,30 @@ object PersonalFit {
         val accepted: Boolean get() = holdout?.accepted == true
     }
 
+    /** The daily match: days on each side and the typical day's 0-100 strain, three ways. */
+    data class DayOutcome(
+        val strapDays: Int,
+        val exportDays: Int,
+        val needed: Int,
+        val typicalExport: Double?,
+        val typicalStandard: Double?,
+        val typicalFitted: Double?,
+        val accepted: Boolean,
+    )
+
     data class Result(
         val recovery: Outcome,
         val strain: Outcome,
         val recoveryFit: RecoveryFitInfo?,
         val strainFit: StrainFitInfo?,
+        val day: DayOutcome? = null,
+        val dayFit: DayStrainFitInfo? = null,
     ) {
-        val anyAccepted: Boolean get() = recovery.accepted || strain.accepted
+        val anyAccepted: Boolean get() = recovery.accepted || strain.accepted || day?.accepted == true
     }
+
+    /** One well-worn strap day: its load and its standard score. */
+    private data class StrapDay(val load: Double, val standard: Double)
 
     fun load(context: Context) = apply(saved(context), enabled(context))
 
@@ -65,7 +93,10 @@ object PersonalFit {
     suspend fun calibrate(context: Context, repo: WhoopRepository): Result {
         val days = repo.days(IMPORTED)
         val workouts = repo.workouts(IMPORTED, 0L, System.currentTimeMillis() / 1000L)
-        val result = withContext(Dispatchers.Default) { fit(referenceDays(days), referenceWorkouts(workouts)) }
+        val result = withContext(Dispatchers.Default) {
+            val scores = fit(referenceDays(days), referenceWorkouts(workouts))
+            matchDays(scores, strapDays(context, repo), referenceStrain(days))
+        }
         NoopPrefs.of(context).edit().putString(KEY_RESULT, encode(result)).apply()
         apply(result, enabled(context))
         return result
@@ -74,6 +105,50 @@ object PersonalFit {
     private fun apply(result: Result?, on: Boolean) {
         recovery = result?.takeIf { on && it.recovery.accepted }?.recoveryFit
         strain = result?.takeIf { on && it.strain.accepted }?.strainFit
+        dayStrain = result?.takeIf { on && it.day?.accepted == true }?.dayFit
+    }
+
+    /** The newest export days that carry WHOOP's day strain. */
+    internal fun referenceStrain(days: List<DailyMetric>): List<Double> =
+        days.filter { it.strain != null }.sortedBy { it.day }.takeLast(REFERENCE_DAYS).mapNotNull { it.strain }
+
+    private suspend fun strapDays(context: Context, repo: WhoopRepository): List<StrapDay> {
+        val profile = ProfileStore.from(context)
+        val maxHr = profile.hrMaxOverride.takeIf { it > 0 }?.toDouble()
+            ?: if (profile.age > 0) StrainScorer.tanakaHRmax(profile.ageYears) else null
+        val resting = repo.daysMerged().mapNotNull { d -> d.restingHr?.let { d.day to it.toDouble() } }.toMap()
+        val typicalResting = resting.values.sorted().getOrNull(resting.size / 2) ?: StrainScorer.defaultRestingHR
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        return (1..WINDOW_DAYS).mapNotNull { back ->
+            val date = today.minusDays(back.toLong())
+            val start = date.atStartOfDay(zone).toEpochSecond()
+            val end = date.plusDays(1).atStartOfDay(zone).toEpochSecond() - 1
+            val hr = repo.hrSamplesUnion(start, end)
+            if (hr.distinctBy { it.ts / 60 }.size < MIN_WORN_MINUTES) return@mapNotNull null
+            val rest = resting[date.toString()] ?: typicalResting
+            val load = RustScores.dayStrainLoad(hr, maxHr, rest, profile.sex) ?: return@mapNotNull null
+            val standard = RustScores.strain(
+                hr, maxHr, rest, StrainScorer.Method.EDWARDS, profile.sex, StrainScorer.strainDenominator,
+            ) ?: return@mapNotNull null
+            StrapDay(load, standard)
+        }
+    }
+
+    private fun matchDays(scores: Result, strap: List<StrapDay>, export: List<Double>): Result {
+        val match = uniffi.whoop_ffi.matchDayStrain(strap.map { it.load }, export)
+        return scores.copy(
+            day = DayOutcome(
+                strapDays = match.strapDays.toInt(),
+                exportDays = match.exportDays.toInt(),
+                needed = match.daysNeeded.toInt(),
+                typicalExport = match.typicalExport,
+                typicalStandard = strap.map { it.standard }.sorted().getOrNull(strap.size / 2),
+                typicalFitted = match.typicalFitted,
+                accepted = match.accepted,
+            ),
+            dayFit = match.fit,
+        )
     }
 
     internal fun fit(days: List<ReferenceDayInfo>, workouts: List<ReferenceWorkoutInfo>): Result {
@@ -136,6 +211,15 @@ object PersonalFit {
             json.put("a", f.a).put("b", f.b)
             f.maxHr?.let { json.put("maxHr", it) }
         }
+        r.day?.let { d ->
+            val day = JSONObject().put("strapDays", d.strapDays).put("exportDays", d.exportDays)
+                .put("needed", d.needed).put("accepted", d.accepted)
+            d.typicalExport?.let { day.put("export", it) }
+            d.typicalStandard?.let { day.put("standard", it) }
+            d.typicalFitted?.let { day.put("fitted", it) }
+            r.dayFit?.let { day.put("a", it.a).put("b", it.b) }
+            json.put("day", day)
+        }
         return json.toString()
     }
 
@@ -151,7 +235,17 @@ object PersonalFit {
             },
         )
         val coefficients = json.optJSONArray("coefficients")
+        val day = json.optJSONObject("day")
+        fun JSONObject.doubleOrNull(key: String) = if (has(key)) getDouble(key) else null
         return Result(
+            day = day?.let { d ->
+                DayOutcome(
+                    d.getInt("strapDays"), d.getInt("exportDays"), d.getInt("needed"),
+                    d.doubleOrNull("export"), d.doubleOrNull("standard"), d.doubleOrNull("fitted"),
+                    d.getBoolean("accepted"),
+                )
+            },
+            dayFit = day?.takeIf { it.has("a") }?.let { DayStrainFitInfo(it.getDouble("a"), it.getDouble("b")) },
             recovery = outcome(json.getJSONObject("recovery")),
             strain = outcome(json.getJSONObject("strain")),
             recoveryFit = coefficients?.let { a -> RecoveryFitInfo(List(a.length()) { a.getDouble(it) }) },

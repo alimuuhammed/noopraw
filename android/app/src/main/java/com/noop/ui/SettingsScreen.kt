@@ -443,15 +443,13 @@ fun SettingsScreen(
                 )
             }
             RowDivider()   // the hairline every other section has between FormRows
-            // App icon (v3 "Titanium & Gold"): two staged launcher icons — machined titanium (default)
-            // and blued/dark-blue titanium. The swap enables exactly one <activity-alias>
-            // (.IconDefault /.IconNavy) at runtime; the launcher may take a beat (or briefly
-            // disappear/redraw) while it re-reads the icon.
+            // App icon: orange (default) or blue. The swap enables exactly one <activity-alias>
+            // (.IconDefault /.IconNavy); the launcher may take a beat to redraw it.
             FormRow(label = "App icon") {
                 SegmentedPillControl(
                     items = listOf(false, true),
                     selection = appIconNavy,
-                    label = { if (it) "Blue Titanium" else "Titanium" },
+                    label = { if (it) "Blue" else "Orange" },
                     onSelect = { navy ->
                         appIconNavy = navy
                         setAppIcon(context, navy)
@@ -862,8 +860,8 @@ fun SettingsScreen(
  * The two launcher-icon aliases declared in AndroidManifest.xml. Exactly one is ever enabled — the
  * enabled one is the app's home-screen entry point and supplies the launcher icon.
  */
-private const val ALIAS_DEFAULT = "com.noop.IconDefault" // machined titanium
-private const val ALIAS_NAVY = "com.noop.IconNavy"       // blued / dark-blue titanium
+private const val ALIAS_DEFAULT = "com.noop.IconDefault" // orange
+private const val ALIAS_NAVY = "com.noop.IconNavy"       // blue
 
 /**
  * Persist the chosen launcher icon and flip the manifest aliases so exactly one is enabled:

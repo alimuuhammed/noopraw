@@ -811,11 +811,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_illness_baseline_z_series(
     ): Int
+    external fun uniffi_whoop_ffi_checksum_func_day_strain_load(
+    ): Int
     external fun uniffi_whoop_ffi_checksum_func_fit_personal(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_match_day_strain(
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_recovery_driver_rows_fitted(
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_recovery_score_fitted(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_strain_score_day_fitted(
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_strain_score_fitted(
     ): Int
@@ -884,6 +890,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_whoop_ffi_checksum_func_sleep_debt_ledger(
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_sleep_efficiency(
+    ): Int
+    external fun uniffi_whoop_ffi_checksum_func_sleep_is_idle_daytime(
     ): Int
     external fun uniffi_whoop_ffi_checksum_func_sleep_regularity_index(
     ): Int
@@ -1247,11 +1255,17 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_illness_baseline_z_series(`values`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_day_strain_load(`hr`: RustBuffer.ByValue,`maxHr`: RustBuffer.ByValue,`restingHr`: Double,`female`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_fit_personal(`days`: RustBuffer.ByValue,`workouts`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_match_day_strain(`loads`: RustBuffer.ByValue,`exportStrain`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_recovery_driver_rows_fitted(`d`: RustBuffer.ByValue,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_recovery_score_fitted(`d`: RustBuffer.ByValue,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_strain_score_day_fitted(`hr`: RustBuffer.ByValue,`maxHr`: RustBuffer.ByValue,`restingHr`: Double,`female`: Byte,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_strain_score_fitted(`hr`: RustBuffer.ByValue,`maxHr`: RustBuffer.ByValue,`restingHr`: Double,`fit`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1321,6 +1335,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_sleep_efficiency(`start`: Long,`end`: Long,`stages`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_whoop_ffi_fn_func_sleep_is_idle_daytime(`start`: Long,`end`: Long,`tzOffsetS`: Long,`stages`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_whoop_ffi_fn_func_sleep_regularity_index(`firstLocalMidnight`: Long,`days`: Int,`asleep`: RustBuffer.ByValue,`covered`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_whoop_ffi_fn_func_stage_sleep_refined_with(`input`: RustBuffer.ByValue,`steps`: RustBuffer.ByValue,`engine`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1701,13 +1717,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_whoop_ffi_checksum_func_illness_baseline_z_series() != 61346) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_whoop_ffi_checksum_func_day_strain_load() != 14423) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_whoop_ffi_checksum_func_fit_personal() != 47080) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_match_day_strain() != 4470) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_recovery_driver_rows_fitted() != 64982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_recovery_score_fitted() != 3300) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_strain_score_day_fitted() != 365) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_strain_score_fitted() != 8328) {
@@ -1810,6 +1835,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_sleep_efficiency() != 18005) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_whoop_ffi_checksum_func_sleep_is_idle_daytime() != 60340) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_sleep_regularity_index() != 52338) {
@@ -4091,6 +4119,113 @@ public object FfiConverterTypeDayCaloriesInfo: FfiConverterRustBuffer<DayCalorie
             FfiConverterDouble.write(value.`totalKcal`, buf)
             FfiConverterDouble.write(value.`restingKcal`, buf)
             FfiConverterDouble.write(value.`activeKcal`, buf)
+    }
+}
+
+
+
+/**
+ * The matched daily strain curve.
+ */
+data class DayStrainFitInfo (
+    var `a`: kotlin.Double
+    , 
+    var `b`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDayStrainFitInfo: FfiConverterRustBuffer<DayStrainFitInfo> {
+    override fun read(buf: ByteBuffer): DayStrainFitInfo {
+        return DayStrainFitInfo(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DayStrainFitInfo) = (
+            FfiConverterDouble.allocationSize(value.`a`) +
+            FfiConverterDouble.allocationSize(value.`b`)
+    )
+
+    override fun write(value: DayStrainFitInfo, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`a`, buf)
+            FfiConverterDouble.write(value.`b`, buf)
+    }
+}
+
+
+
+/**
+ * Both sides of the daily match; strain medians are 0-100.
+ */
+data class DayStrainMatchInfo (
+    var `strapDays`: kotlin.UInt
+    , 
+    var `exportDays`: kotlin.UInt
+    , 
+    var `daysNeeded`: kotlin.UInt
+    , 
+    var `typicalExport`: kotlin.Double?
+    , 
+    var `typicalFitted`: kotlin.Double?
+    , 
+    var `accepted`: kotlin.Boolean
+    , 
+    var `fit`: DayStrainFitInfo?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDayStrainMatchInfo: FfiConverterRustBuffer<DayStrainMatchInfo> {
+    override fun read(buf: ByteBuffer): DayStrainMatchInfo {
+        return DayStrainMatchInfo(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeDayStrainFitInfo.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DayStrainMatchInfo) = (
+            FfiConverterUInt.allocationSize(value.`strapDays`) +
+            FfiConverterUInt.allocationSize(value.`exportDays`) +
+            FfiConverterUInt.allocationSize(value.`daysNeeded`) +
+            FfiConverterOptionalDouble.allocationSize(value.`typicalExport`) +
+            FfiConverterOptionalDouble.allocationSize(value.`typicalFitted`) +
+            FfiConverterBoolean.allocationSize(value.`accepted`) +
+            FfiConverterOptionalTypeDayStrainFitInfo.allocationSize(value.`fit`)
+    )
+
+    override fun write(value: DayStrainMatchInfo, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`strapDays`, buf)
+            FfiConverterUInt.write(value.`exportDays`, buf)
+            FfiConverterUInt.write(value.`daysNeeded`, buf)
+            FfiConverterOptionalDouble.write(value.`typicalExport`, buf)
+            FfiConverterOptionalDouble.write(value.`typicalFitted`, buf)
+            FfiConverterBoolean.write(value.`accepted`, buf)
+            FfiConverterOptionalTypeDayStrainFitInfo.write(value.`fit`, buf)
     }
 }
 
@@ -11235,6 +11370,38 @@ public object FfiConverterOptionalTypeBaselineStateInfo: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeDayStrainFitInfo: FfiConverterRustBuffer<DayStrainFitInfo?> {
+    override fun read(buf: ByteBuffer): DayStrainFitInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDayStrainFitInfo.read(buf)
+    }
+
+    override fun allocationSize(value: DayStrainFitInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDayStrainFitInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DayStrainFitInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDayStrainFitInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeDriverBaselineInfo: FfiConverterRustBuffer<DriverBaselineInfo?> {
     override fun read(buf: ByteBuffer): DriverBaselineInfo? {
         if (buf.get().toInt() == 0) {
@@ -14733,6 +14900,23 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
     
 
         /**
+         * One day's load for [`match_day_strain`]; `None` under the standard score's data gates.
+         */ fun `dayStrainLoad`(`hr`: List<HrTick>, `maxHr`: kotlin.Double?, `restingHr`: kotlin.Double, `female`: kotlin.Boolean): kotlin.Double? {
+            return FfiConverterOptionalDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_day_strain_load(
+    
+        
+        FfiConverterSequenceTypeHrTick.lower(`hr`),
+        FfiConverterOptionalDouble.lower(`maxHr`),
+        FfiConverterDouble.lower(`restingHr`),
+        FfiConverterBoolean.lower(`female`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Fits both scores to the export and judges each on its newest samples; fits come back even when
          * refused, with `accepted` false.
          */ fun `fitPersonal`(`days`: List<ReferenceDayInfo>, `workouts`: List<ReferenceWorkoutInfo>): PersonalFitInfo {
@@ -14743,6 +14927,21 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
         
         FfiConverterSequenceTypeReferenceDayInfo.lower(`days`),
         FfiConverterSequenceTypeReferenceWorkoutInfo.lower(`workouts`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Matches the daily curve's spread over strap days to the export's day strain (0-100).
+         */ fun `matchDayStrain`(`loads`: List<kotlin.Double>, `exportStrain`: List<kotlin.Double>): DayStrainMatchInfo {
+            return FfiConverterTypeDayStrainMatchInfo.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_match_day_strain(
+    
+        
+        FfiConverterSequenceDouble.lower(`loads`),
+        FfiConverterSequenceDouble.lower(`exportStrain`),_status)
 }
     )
     }
@@ -14773,6 +14972,24 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
         
         FfiConverterTypeRecoveryDrivers.lower(`d`),
         FfiConverterTypeRecoveryFitInfo.lower(`fit`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * One day's strain on the matched curve.
+         */ fun `strainScoreDayFitted`(`hr`: List<HrTick>, `maxHr`: kotlin.Double?, `restingHr`: kotlin.Double, `female`: kotlin.Boolean, `fit`: DayStrainFitInfo): kotlin.Double? {
+            return FfiConverterOptionalDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_strain_score_day_fitted(
+    
+        
+        FfiConverterSequenceTypeHrTick.lower(`hr`),
+        FfiConverterOptionalDouble.lower(`maxHr`),
+        FfiConverterDouble.lower(`restingHr`),
+        FfiConverterBoolean.lower(`female`),
+        FfiConverterTypeDayStrainFitInfo.lower(`fit`),_status)
 }
     )
     }
@@ -15298,6 +15515,24 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
         
         FfiConverterLong.lower(`start`),
         FfiConverterLong.lower(`end`),
+        FfiConverterSequenceTypeSleepSegment.lower(`stages`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * True for a stored session that is only daytime sitting-still: the rule new detections drop. Empty
+         * stages read false, so a session nobody staged is never named.
+         */ fun `sleepIsIdleDaytime`(`start`: kotlin.Long, `end`: kotlin.Long, `tzOffsetS`: kotlin.Long, `stages`: List<SleepSegment>): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_whoop_ffi_fn_func_sleep_is_idle_daytime(
+    
+        
+        FfiConverterLong.lower(`start`),
+        FfiConverterLong.lower(`end`),
+        FfiConverterLong.lower(`tzOffsetS`),
         FfiConverterSequenceTypeSleepSegment.lower(`stages`),_status)
 }
     )
