@@ -213,7 +213,7 @@ internal object RustScores {
     /** One workout's strain: the wearer's fit when one is on, else the standard Edwards score. */
     fun workoutStrain(hr: List<HrSample>, maxHR: Double?, restingHR: Double, sex: String): Double? {
         val fit = PersonalFit.strain
-            ?: return strain(hr, maxHR, restingHR, StrainScorer.Method.EDWARDS, sex, strainDenominator())
+            ?: return strain(hr, maxHR, restingHR, StrainScorer.Method.EDWARDS, sex, StrainScorer.strainDenominator)
         return uniffi.whoop_ffi.strainScoreFitted(hrTicks(hr), maxHR, restingHR, fit)
     }
 

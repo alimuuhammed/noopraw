@@ -34,6 +34,7 @@ internal fun PersonalFitCard(vm: AppViewModel, hasHistory: Boolean) {
     var enabled by remember { mutableStateOf(PersonalFit.enabled(context)) }
     var running by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val strainFactor = effortDisplayFactor(UnitPrefs.effortScale(context))
 
     SourceCard(
         title = "Match my WHOOP (experimental)",
@@ -43,7 +44,7 @@ internal fun PersonalFitCard(vm: AppViewModel, hasHistory: Boolean) {
     ) {
         result?.let { r ->
             FitLine(fitSummary("Recovery", r.recovery, scale = 1.0, unit = "days"), r.recovery.accepted)
-            FitLine(fitSummary("Workout Strain", r.strain, scale = 21.0 / 100.0, unit = "workouts"), r.strain.accepted)
+            FitLine(fitSummary("Workout Strain", r.strain, strainFactor, unit = "workouts"), r.strain.accepted)
         }
         error?.let { Text(it, style = NoopType.footnote, color = Palette.statusCritical) }
         BackupButton(
