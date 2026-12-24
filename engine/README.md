@@ -2,8 +2,8 @@
 
 The app's calculations live in [whoop-rs](https://github.com/tanarchytan/whoop-rs) (PolyForm Noncommercial
 1.0.0). `personal-fit.patch` adds, on top of commit `69eebfc`, the opt-in fit of recovery, strain and calories
-to the wearer's imported WHOOP export, and a cleanup of detected sleep. CI applies it and rebuilds the native
-libraries and Kotlin bindings.
+to the wearer's imported WHOOP export, a cleanup of detected sleep, and a re-scaled hourly stress. CI applies
+it and rebuilds the native libraries and Kotlin bindings.
 
 Build by hand:
 
@@ -22,6 +22,14 @@ Applied after staging, to every newly analysed night:
   sitting still, not a nap. The app also deletes such sessions already stored, unless they were edited.
 - More than two hours of wake before the first, or after the last, half hour that is at least 80 % asleep is
   cut to 30 and 15 minutes. Wake in the middle of a night is left alone.
+
+## Hourly stress (always on)
+
+- Each hour is compared with the typical (median) hour of the same day, or of the same night, not with its
+  calmest quarter. HR and RMSSD differences are averaged, with a smallest spread of 10 bpm and 15 ms.
+- A typical hour reads 1.0; high (2.0 and above) needs a clear rise. The app leaves out hours holding 15
+  minutes or more of a recorded workout.
+- This is the app's own scale. WHOOP exports carry no stress values, so it cannot be checked against WHOOP.
 
 ## How the fit decides
 

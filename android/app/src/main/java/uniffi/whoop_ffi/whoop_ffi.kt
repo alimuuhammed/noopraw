@@ -1885,7 +1885,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_whoop_ffi_checksum_func_daily_stress() != 7585) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_whoop_ffi_checksum_func_daytime_stress() != 15774) {
+    if (lib.uniffi_whoop_ffi_checksum_func_daytime_stress() != 58245) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_hydration_baseline_for_sex() != 50059) {
@@ -1927,7 +1927,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_whoop_ffi_checksum_func_series_trendline() != 18169) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_whoop_ffi_checksum_func_sleep_stress() != 12416) {
+    if (lib.uniffi_whoop_ffi_checksum_func_sleep_stress() != 45942) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_whoop_ffi_checksum_func_vitality_compute() != 29108) {
@@ -16013,10 +16013,8 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
     
 
         /**
-         * Score waking buckets for autonomic activation against the day's own calm quartiles (Q25 HR, Q75
-         * RMSSD). Buckets overlapping `sleep_spans`, and buckets over the motion gate, are dropped BEFORE
-         * that reference is built and returned in `suppressed` instead. Each bucket needs its own HR gate
-         * applied by the caller (a `None` mean_hr bucket is skipped).
+         * Score waking buckets against the day's typical hour. Buckets overlapping `sleep_spans` or over the
+         * motion gate come back in `suppressed`; a bucket with a `None` mean_hr is skipped.
          */ fun `daytimeStress`(`hours`: List<HourPointInfo>, `sleepSpans`: List<SleepSpanMsInfo>): WindowedStressInfo {
             return FfiConverterTypeWindowedStressInfo.lift(
     uniffiRustCall() { _status ->
@@ -16225,9 +16223,8 @@ public object FfiConverterSequenceOptionalDouble: FfiConverterRustBuffer<List<ko
     
 
         /**
-         * Score one sleep window's buckets on the same formula and the same 0–3 bands. No hour-of-day filter
-         * is applied, so the caller passes ONLY the buckets inside the span — a night crosses midnight and
-         * one hour range cannot say "22:00 to 06:00".
+         * Score one sleep window's buckets against that night's typical hour. No hour-of-day filter is
+         * applied, so the caller passes only the buckets inside the span.
          */ fun `sleepStress`(`hours`: List<HourPointInfo>): WindowedStressInfo {
             return FfiConverterTypeWindowedStressInfo.lift(
     uniffiRustCall() { _status ->

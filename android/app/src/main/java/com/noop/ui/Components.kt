@@ -1631,9 +1631,9 @@ fun NoopCardHeader(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
+        // No rounded clip here: its corners cut the first letter of a title that wraps to two lines.
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Metrics.cornerSm))
             .then(if (onClick != null) Modifier.clickable(onClickLabel = openLabel, onClick = onClick) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Metrics.space8),

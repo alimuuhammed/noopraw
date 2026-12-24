@@ -1414,6 +1414,148 @@ index d4c16e8..0da95ac 100644
          return None;
      }
  
+diff --git a/crates/physio-algo/src/stress/mod.rs b/crates/physio-algo/src/stress/mod.rs
+index aed5fdf..eff45a0 100644
+--- a/crates/physio-algo/src/stress/mod.rs
++++ b/crates/physio-algo/src/stress/mod.rs
+@@ -6,10 +6,12 @@
+ 
+ mod daily;
+ mod index;
++mod typical;
+ mod window;
+ 
+ pub use daily::{daily_stress, StressDay};
+ pub use index::{components_raw, stress_index_raw, StressComponents, MIN_BEATS};
++pub use typical::{typical_day_stress, typical_night_stress};
+ pub use window::{
+     daytime_stress, sleep_stress, windowed_stress, HourPoint, ScoredHour, SpanMs, StressWindowCfg,
+     StressWindows, Suppression, SuppressedBucket, ACTIVITY_GATE_G,
+diff --git a/crates/physio-algo/src/stress/typical.rs b/crates/physio-algo/src/stress/typical.rs
+new file mode 100644
+index 0000000..b859227
+--- /dev/null
++++ b/crates/physio-algo/src/stress/typical.rs
+@@ -0,0 +1,119 @@
++//! The day and night scores the app shows: each scored hour is placed against the window's typical
++//! (median) hour, so an ordinary hour reads 1.0 and only a clear rise above it reads high.
++
++use super::{
++    band_of, daytime_stress, mean_opt, population_std, sleep_stress, squash, HourPoint, SpanMs,
++    StressBand, StressWindows, HIGH_BAND_FLOOR,
++};
++use crate::stats::percentile;
++
++/// Smallest spreads used, so an almost flat window is not split into false highs.
++const HR_SD_FLOOR_BPM: f64 = 10.0;
++const RMSSD_SD_FLOOR_MS: f64 = 15.0;
++/// Puts the typical hour on the low/medium edge.
++const TYPICAL_SHIFT: f64 = std::f64::consts::LN_2;
++const BUCKET_MINUTES: i64 = 60;
++const SUSTAINED_BUCKETS: usize = 3;
++
++/// [`daytime_stress`] with every hour re-placed against the day's typical hour.
++pub fn typical_day_stress(hours: &[HourPoint], sleep_spans: &[SpanMs]) -> StressWindows {
++    against_typical(daytime_stress(hours, sleep_spans))
++}
++
++/// [`sleep_stress`] with every hour re-placed against the night's typical hour.
++pub fn typical_night_stress(hours: &[HourPoint]) -> StressWindows {
++    against_typical(sleep_stress(hours))
++}
++
++/// Median and floored spread, `None` when the channel has no value in the window.
++fn reference(values: Vec<f64>, sd_floor: f64) -> Option<(f64, f64)> {
++    let mean = mean_opt(&values)?;
++    let sd = population_std(&values, Some(mean)).max(sd_floor);
++    let mut sorted = values;
++    sorted.sort_by(|a, b| a.total_cmp(b));
++    Some((percentile(&sorted, 0.5), sd))
++}
++
++fn against_typical(mut w: StressWindows) -> StressWindows {
++    let Some(hr) = reference(w.buckets.iter().map(|b| b.mean_hr).collect(), HR_SD_FLOOR_BPM) else {
++        return w;
++    };
++    let rmssd = reference(w.buckets.iter().filter_map(|b| b.rmssd).collect(), RMSSD_SD_FLOOR_MS);
++    for b in &mut w.buckets {
++        let z_hr = (b.mean_hr - hr.0) / hr.1;
++        let raw = match (b.rmssd, rmssd) {
++            (Some(v), Some((median, sd))) => (z_hr + (median - v) / sd) / 2.0,
++            _ => z_hr,
++        };
++        b.stress = squash(raw - TYPICAL_SHIFT);
++    }
++    w.mean = mean_opt(&w.buckets.iter().map(|b| b.stress).collect::<Vec<f64>>());
++    let peak = w.buckets.iter().max_by(|a, b| a.stress.total_cmp(&b.stress));
++    (w.peak_hour, w.peak_start_ms) = (peak.map(|b| b.hour), peak.map(|b| b.start_ms));
++    w.sustained_run = w.buckets.iter().rev().take_while(|b| b.stress >= HIGH_BAND_FLOOR).count();
++    w.sustained_high = w.sustained_run >= SUSTAINED_BUCKETS;
++    let minutes = |band: StressBand| {
++        w.buckets.iter().filter(|b| band_of(b.stress) == band).count() as i64 * BUCKET_MINUTES
++    };
++    let tally = (minutes(StressBand::Low), minutes(StressBand::Medium), minutes(StressBand::High));
++    (w.low_minutes, w.medium_minutes, w.high_minutes) = tally;
++    w
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const HOUR_MS: i64 = 3_600_000;
++
++    fn day(values: &[(f64, f64)]) -> Vec<HourPoint> {
++        values
++            .iter()
++            .enumerate()
++            .map(|(i, &(hr, rmssd))| HourPoint {
++                start_ms: i as i64 * HOUR_MS,
++                hour: i as i32,
++                mean_hr: Some(hr),
++                rmssd: Some(rmssd),
++                motion_g: None,
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_typical_day_has_no_high_hours() {
++        // Ordinary hour-to-hour wobble around 75 bpm and 40 ms.
++        let values: Vec<(f64, f64)> =
++            (0..16).map(|i| (75.0 + (i % 5) as f64 * 3.0 - 6.0, 40.0 - (i % 3) as f64 * 4.0)).collect();
++        let w = typical_day_stress(&day(&values), &[]);
++        assert_eq!(w.high_minutes, 0);
++        assert!(w.low_minutes > 0 && w.medium_minutes > 0);
++        assert!(!w.sustained_high);
++    }
++
++    #[test]
++    fn a_clear_rise_reads_high_and_sustains() {
++        let mut values = vec![(70.0, 45.0); 12];
++        values.extend([(100.0, 18.0); 4]);
++        let w = typical_day_stress(&day(&values), &[]);
++        assert_eq!(w.high_minutes, 4 * 60);
++        assert_eq!(w.sustained_run, 4);
++        assert!(w.sustained_high);
++        assert_eq!(w.peak_hour, Some(15));
++    }
++
++    #[test]
++    fn the_typical_hour_sits_on_the_medium_edge() {
++        let w = typical_night_stress(&day(&[(60.0, 50.0); 6]));
++        assert!(w.buckets.iter().all(|b| (b.stress - 1.0).abs() < 1e-9));
++        assert_eq!(w.low_minutes + w.medium_minutes + w.high_minutes, 6 * 60);
++    }
++
++    #[test]
++    fn spans_stay_suppressed_and_an_empty_window_stays_empty() {
++        let spans = [SpanMs { start_ms: 0, end_ms: 6 * HOUR_MS }];
++        let w = typical_day_stress(&day(&[(70.0, 40.0); 10]), &spans);
++        assert_eq!((w.buckets.len(), w.suppressed.len()), (4, 6));
++        assert!(typical_night_stress(&[]).mean.is_none());
++    }
++}
 diff --git a/crates/whoop-ffi/src/lib.rs b/crates/whoop-ffi/src/lib.rs
 index 73db242..58f69a1 100644
 --- a/crates/whoop-ffi/src/lib.rs
@@ -1730,3 +1872,39 @@ index a150aa9..6111d94 100644
  /// Tri-state nap verdict.
  #[derive(uniffi::Enum)]
  pub enum NapVerdictInfo {
+diff --git a/crates/whoop-ffi/src/wellness_api.rs b/crates/whoop-ffi/src/wellness_api.rs
+index e0adeef..8822e08 100644
+--- a/crates/whoop-ffi/src/wellness_api.rs
++++ b/crates/whoop-ffi/src/wellness_api.rs
+@@ -131,25 +131,22 @@ fn to_points(hours: Vec<HourPointInfo>) -> Vec<stress::HourPoint> {
+         .collect()
+ }
+ 
+-/// Score waking buckets for autonomic activation against the day's own calm quartiles (Q25 HR, Q75
+-/// RMSSD). Buckets overlapping `sleep_spans`, and buckets over the motion gate, are dropped BEFORE
+-/// that reference is built and returned in `suppressed` instead. Each bucket needs its own HR gate
+-/// applied by the caller (a `None` mean_hr bucket is skipped).
++/// Score waking buckets against the day's typical hour. Buckets overlapping `sleep_spans` or over the
++/// motion gate come back in `suppressed`; a bucket with a `None` mean_hr is skipped.
+ #[uniffi::export]
+ pub fn daytime_stress(hours: Vec<HourPointInfo>, sleep_spans: Vec<SleepSpanMsInfo>) -> WindowedStressInfo {
+     let spans: Vec<stress::SpanMs> = sleep_spans
+         .into_iter()
+         .map(|s| stress::SpanMs { start_ms: s.start_ms, end_ms: s.end_ms })
+         .collect();
+-    stress::daytime_stress(&to_points(hours), &spans).into()
++    stress::typical_day_stress(&to_points(hours), &spans).into()
+ }
+ 
+-/// Score one sleep window's buckets on the same formula and the same 0–3 bands. No hour-of-day filter
+-/// is applied, so the caller passes ONLY the buckets inside the span — a night crosses midnight and
+-/// one hour range cannot say "22:00 to 06:00".
++/// Score one sleep window's buckets against that night's typical hour. No hour-of-day filter is
++/// applied, so the caller passes only the buckets inside the span.
+ #[uniffi::export]
+ pub fn sleep_stress(hours: Vec<HourPointInfo>) -> WindowedStressInfo {
+-    stress::sleep_stress(&to_points(hours)).into()
++    stress::typical_night_stress(&to_points(hours)).into()
+ }
+ 
+ // ── Circadian rhythm + CosinorAge (Rhythm Age) ─────────────────────────────

@@ -10,12 +10,9 @@ import uniffi.whoop_ffi.WindowedStressInfo
  * DaytimeStress.kt — an intraday (hour-by-hour) read of the SAME autonomic stress proxy
  * the daily Stress monitor shows, computed from the day's banked HR + R-R.
  *
- * The daily Stress score maps "resting HR up + HRV down vs a personal baseline" onto a
- * 0–3 logistic. This applies that SAME math per waking hour — mean HR (up = stress) and
- * RMSSD over the hour's clean R-R (down = stress) — z-scored against the day's OWN quiet
- * reference (calm-hour quartile + spread across hours), then squashed onto 0–3 via
- * stress = 3 / (1 + e^(−raw)). 0 calm · 1.5 baseline · 3 high, same bands as the daily
- * score. The day is its own baseline, no history needed beyond the day itself.
+ * whoop-rs places each waking hour's mean HR (up = stress) and RMSSD (down = stress) against the
+ * day's OWN typical hour on the shared 0–3 scale: an ordinary hour reads about 1, and only a
+ * clear rise above it reads high. Hours holding a recorded workout are left out.
  *
  * "Sustained high stress" fires only when the most recent [sustainedHours] covered hours
  * ALL sit in the HIGH band; drives a passive Breathe suggestion, never
@@ -34,6 +31,8 @@ object DaytimeStress {
     const val bucketSeconds: Long = 3_600L
     /** Consecutive most-recent covered hours that must all be HIGH to flag sustained stress. */
     const val sustainedHours: Int = 3
+    /** Recorded-workout seconds inside an hour from which that hour is left out of the score. */
+    private const val busySeconds: Long = 900L
     /** First/last local hour-of-day treated as "waking" for the timeline (06:00–22:00). */
     const val wakingStartHour: Int = 6
     const val wakingEndHour: Int = 22
@@ -101,12 +100,30 @@ object DaytimeStress {
      * @param rr the day's R-R intervals.
      * @param tzOffsetSeconds seconds east of UTC, for placing each bucket on the LOCAL clock
      *   (so "waking hours" and the hour labels are local). Defaults to UTC.
+     * @param workouts recorded sessions as wall-clock [start, end) seconds.
      *
      * Returns [Result.EMPTY] when there isn't a single hour with enough HR to score.
      */
-    fun analyze(hr: List<HrSample>, rr: List<RrInterval>, tzOffsetSeconds: Long = 0L): Result {
+    fun analyze(
+        hr: List<HrSample>,
+        rr: List<RrInterval>,
+        tzOffsetSeconds: Long = 0L,
+        workouts: List<Pair<Long, Long>> = emptyList(),
+    ): Result {
         if (hr.isEmpty()) return Result.EMPTY
-        return scoreRust(bucketize(hr, rr, tzOffsetSeconds), tzOffsetSeconds)
+        return scoreRust(bucketize(hr, rr, tzOffsetSeconds), tzOffsetSeconds, workouts)
+    }
+
+    /** The hour buckets that are mostly exercise, as spans whoop-rs leaves out of the day. */
+    internal fun workoutSpans(
+        aggs: List<HourAgg>,
+        tzOffsetSeconds: Long,
+        workouts: List<Pair<Long, Long>>,
+    ): List<SleepSpanMsInfo> = aggs.mapNotNull {
+        val start = it.bucket - tzOffsetSeconds
+        val end = start + bucketSeconds
+        val busy = workouts.sumOf { (from, to) -> (minOf(to, end) - maxOf(from, start)).coerceAtLeast(0L) }
+        if (busy >= busySeconds) SleepSpanMsInfo(start * 1_000L, end * 1_000L) else null
     }
 
     /** One hour's aggregates: mean HR (null below the [minHourHrSamples] gate) + cleaned RMSSD. */
@@ -180,9 +197,14 @@ object DaytimeStress {
 
     /** Score the hourly aggregates in whoop-rs (daytime_stress), then reassemble the full
      *  timeline (unscored hours kept for the UI). Adopts the whoop-rs peak on a tie (last hour). */
-    internal fun scoreRust(aggs: List<HourAgg>, tzOffsetSeconds: Long): Result {
+    internal fun scoreRust(
+        aggs: List<HourAgg>,
+        tzOffsetSeconds: Long,
+        workouts: List<Pair<Long, Long>> = emptyList(),
+    ): Result {
         val info = RustScores.daytimeStress(
-            toHourPoints(aggs, tzOffsetSeconds), nonWakingSpans(aggs, tzOffsetSeconds),
+            toHourPoints(aggs, tzOffsetSeconds),
+            nonWakingSpans(aggs, tzOffsetSeconds) + workoutSpans(aggs, tzOffsetSeconds, workouts),
         )
         val scoredByHour = info.hours.associateBy { it.hour }
 

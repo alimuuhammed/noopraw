@@ -73,6 +73,8 @@ internal fun MetricGrid(
     importedStepsForDay: Int? = null,
     estimatedStepsForDay: Int? = null,
     restScore: Double? = null,
+    // The hero ring's strain, which includes today's heart rate since the stored row was scored.
+    effort: Double? = d?.strain,
     enabledMetrics: List<KeyMetric> = KeyMetric.defaultOrder,
     // S5: cap the grid to the first METRICS_COLLAPSED_CAP tiles behind a "Show all metrics" expander,
     // collapsing OVERFLOW only (never dropping or reordering a user-selected tile). Defaults keep the
@@ -101,10 +103,10 @@ internal fun MetricGrid(
         },
         KeyMetric.EFFORT to KeyTileData(
             label = KeyMetric.EFFORT.title,
-            value = d?.strain?.let { UnitFormatter.effortDisplay(it, effortScale) } ?: NO_DATA,
+            value = effort?.let { UnitFormatter.effortDisplay(it, effortScale) } ?: NO_DATA,
             unit = "", // Strain is a 0–21 load index, not a percentage
-            tint = d?.strain?.let { Palette.effortTint(it / StrainScorer.maxStrain) } ?: Palette.effortColor,
-            frac = d?.strain?.let { (it / 100.0).coerceIn(0.0, 1.0) },
+            tint = effort?.let { Palette.effortTint(it / StrainScorer.maxStrain) } ?: Palette.effortColor,
+            frac = effort?.let { (it / 100.0).coerceIn(0.0, 1.0) },
         ),
         KeyMetric.REST to KeyTileData(
             label = KeyMetric.REST.title,

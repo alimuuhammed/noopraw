@@ -256,7 +256,10 @@ internal suspend fun loadStressDay(vm: AppViewModel, dayIso: String): DaytimeStr
     val hr = vm.repo.hrSamplesUnion(from, to, limit = INTRADAY_SAMPLE_LIMIT)
     if (hr.size < DaytimeStress.minHourHrSamples) return DaytimeStress.Result.EMPTY
     val rr = vm.repo.rrIntervalsUnion(from, to, limit = INTRADAY_SAMPLE_LIMIT)
-    return DaytimeStress.analyze(hr, rr, tzOffsetSeconds)
+    val workouts = (vm.repo.workoutsUnion(from, to) + vm.repo.detectedWorkoutsUnion(from, to))
+        .map { it.startTs to it.endTs }
+        .distinct()
+    return DaytimeStress.analyze(hr, rr, tzOffsetSeconds, workouts)
 }
 
 /** Every recorded daily stress value keyed by day, resolved over the registry read scope so every

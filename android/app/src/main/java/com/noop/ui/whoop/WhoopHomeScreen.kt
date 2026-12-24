@@ -321,6 +321,7 @@ fun WhoopHomeScreen(
                     importedStepsForDay = state.importedSteps,
                     estimatedStepsForDay = state.estimatedSteps,
                     restScore = state.restScore,
+                    effort = state.effort,
                     enabledMetrics = enabledMetrics,
                     metricsExpanded = metricsExpanded,
                     onToggleMetrics = { metricsExpanded = !metricsExpanded },
