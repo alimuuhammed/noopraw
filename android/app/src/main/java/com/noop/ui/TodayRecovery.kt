@@ -353,8 +353,8 @@ internal fun recoveryChargeDrivers(
     val hrv = day.avgHrv ?: return emptyList()
     val rhr = day.restingHr?.toDouble() ?: return emptyList()
 
-    // Whole-history fold (oldest first), exactly as the engine seeds baselines2.
-    val ordered = days.sortedBy { it.day }
+    // Fold the days before this one (oldest first), as the engine does when it scores it.
+    val ordered = days.filter { it.day < day.day }.sortedBy { it.day }
     val hrvBase = Baselines.foldHistory(ordered.map { it.avgHrv }, Baselines.hrvCfg)
     if (!hrvBase.usable) return emptyList()
     val rhrBase = Baselines.foldHistory(ordered.map { it.restingHr?.toDouble() }, Baselines.restingHRCfg)
@@ -393,8 +393,8 @@ internal fun chargeConfidenceTier(
     days: List<DailyMetric>,
     displayDay: DailyMetric?,
 ): ScoreConfidence {
-    val hrvBase: BaselineState =
-        Baselines.foldHistory(days.sortedBy { it.day }.map { it.avgHrv }, Baselines.hrvCfg)
+    val earlier = days.filter { displayDay == null || it.day < displayDay.day }.sortedBy { it.day }
+    val hrvBase: BaselineState = Baselines.foldHistory(earlier.map { it.avgHrv }, Baselines.hrvCfg)
     return ScoreConfidence.forCharge(displayDay?.recovery, hrvBase)
 }
 

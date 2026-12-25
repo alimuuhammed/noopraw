@@ -216,61 +216,17 @@ object IntelligenceEngine {
         }
     }
 
-    /** The three baseline states a night is scored against, seeded before any pass-1 value folds in. */
-    private data class SeededBaselines(val hrv: BaselineState, val rhr: BaselineState, val resp: BaselineState)
-
-    /**
-     * Seed the HRV, resting-HR and respiration baselines from history alone, so a night is never scored
-     * against a baseline it contributed to. Pass-1 values fold in incrementally afterwards.
-     */
-    private fun seedBaselines(
-        hist: List<DailyMetric>,
-        nightlyHrvByDay: Map<String, Double?>,
-        nightlyRhrByDay: Map<String, Double?>,
-        nightlyRespByDay: Map<String, Double?>,
-        hrvCfg: MetricCfg,
-        rhrCfg: MetricCfg,
-        respCfg: MetricCfg,
-        baselineEpoch: Double,
-        recoveryEpoch: Double,
-    ): SeededBaselines {
-        val histHrvByDay = LinkedHashMap<String, Double?>()
-        val histRhrByDay = LinkedHashMap<String, Double?>()
-        val histRespByDay = LinkedHashMap<String, Double?>()
-        for (d in hist) {
-            histHrvByDay[d.day] = d.avgHrv
-            histRhrByDay[d.day] = d.restingHr?.toDouble()
-            histRespByDay[d.day] = d.respRateBpm
-        }
-        // Imported (cloud) nightly values WIN per day: the on-device estimate only fills days the import
-        // doesn't cover at all. Uses a key-absence check, NOT putIfAbsent, since Java's putIfAbsent treats
-        // a NULL-mapped key as absent and would replace a blank imported HRV/RHR (~60%/~20% of recovery weight).
-        mergeNightlyIntoHistory(histHrvByDay, nightlyHrvByDay)
-        mergeNightlyIntoHistory(histRhrByDay, nightlyRhrByDay)
-        mergeNightlyIntoHistory(histRespByDay, nightlyRespByDay)
-        // Seed baseline state from IMPORTED history only (state BEFORE any pass-1 night). Pass-1 nightly
-        // values fold in INCREMENTALLY in the pass-2 loop below: each night scores against strictly prior
-        // state, then folds in for the next — so a day never contributes to its own baseline.
-        val hrvImported = histHrvByDay.entries.sortedBy { it.key }.map { it.value }
-        val hrvImportedKeys = histHrvByDay.entries.sortedBy { it.key }.map { it.key }
-        val rhrImported = histRhrByDay.entries.sortedBy { it.key }.map { it.value }
-        val rhrImportedKeys = histRhrByDay.entries.sortedBy { it.key }.map { it.key }
-        val respImported = histRespByDay.entries.sortedBy { it.key }.map { it.value }
-        val respImportedKeys = histRespByDay.entries.sortedBy { it.key }.map { it.key }
-        var hrvState = Baselines.foldHistory(hrvImported, hrvImportedKeys, hrvCfg, baselineEpoch)
-        var rhrState = Baselines.foldHistory(rhrImported, rhrImportedKeys, rhrCfg, recoveryEpoch)
-        var respState = Baselines.foldHistory(respImported, respImportedKeys, respCfg, recoveryEpoch)
-        return SeededBaselines(hrvState, rhrState, respState)
+    /** Oldest-first `(days, values)` strictly before [day]; an imported value wins over the strap's own. */
+    internal fun valuesBefore(
+        day: String,
+        imported: Map<String, Double?>,
+        own: Map<String, Double?>,
+    ): Pair<List<String>, List<Double?>> {
+        val merged = LinkedHashMap<String, Double?>(imported)
+        mergeNightlyIntoHistory(merged, own)
+        val days = merged.keys.filter { it < day }.sorted()
+        return days to days.map { merged[it] }
     }
-
-    /**
-     * The whole-window effort baseline the recovery Activity-Balance term scores against: imported
-     * strain, with each scored night filling a day the import does not cover. Order-independent.
-     */
-    private fun effortBaselineOver(strainByDay: Map<String, Double?>): BaselineState? =
-        Baselines.foldHistory(
-            strainByDay.entries.sortedBy { it.key }.map { it.value }, Baselines.strainCfg,
-        ).takeIf { it.usable }
 
     /**
      * Persist one per-session series for every KEPT session, taking the last value a scored night gave
@@ -401,17 +357,6 @@ object IntelligenceEngine {
         // every field except recovery is baseline-independent, so pass 2 only re-scores the cheap
         // recovery composite. Raw hr/rr/... lists are freed after each analyzeDay, keeping memory bounded.
         val scoredNights = ArrayList<DayResult>()
-
-        // In-memory nightly values harvested in pass 1, used to seed the pass-2 baseline.
-        // Keyed by day so the union with imported history de-dupes cleanly per UTC day.
-        val nightlyHrvByDay = LinkedHashMap<String, Double?>()
-        val nightlyRhrByDay = LinkedHashMap<String, Double?>()
-        // Wear-gated nightly skin-temp means (on-device only — imported rows carry the deviation, not
-        // the raw mean, so the skin-temp baseline is seeded purely from these).
-        val nightlySkinByDay = LinkedHashMap<String, Double?>()
-        // On-device RSA respiration estimates, unioned with imported respRateBpm below to seed the
-        // resp baseline the recovery composite's wResp=0.05 term scores against.
-        val nightlyRespByDay = LinkedHashMap<String, Double?>()
 
         // Floor `now` to LOCAL midnight so each `dayStart` lands on a local-day boundary and the day keys
         // are LOCAL calendar days, consistent with the dashboard's local "today" lookup. A west-of-UTC
@@ -600,13 +545,7 @@ object IntelligenceEngine {
                 }
             }
 
-            // Harvest the baseline-independent nightly aggregates (a day with no detected
-            // sleep yields null → recorded as a missing night, i.e. skip-and-hold). The raw
-            // streams (hr/rr/...) go out of scope here and are freed before the next night.
-            nightlyHrvByDay[day] = res.daily.avgHrv
-            nightlyRhrByDay[day] = res.daily.restingHr?.toDouble()
-            nightlySkinByDay[day] = res.nightlySkinTempC
-            nightlyRespByDay[day] = res.daily.respRateBpm
+            // The raw streams (hr/rr/...) go out of scope here and are freed before the next night.
             // ── RHR floor-vs-mean diagnostic ──
             // NOOP's restingHr is the WHOOP-style floor (min 5-min rolling-mean HR per session, day takes
             // the min across sessions); a "sleeping HR" app reports the night mean, which always sits
@@ -620,32 +559,39 @@ object IntelligenceEngine {
             scoredNights.add(res)
         }
 
-        // ── Seed the baseline: union of imported history + the nightly values just computed ──
-        // Folds the in-memory pass-1 values (not a re-read of repo.days) to avoid a read-before-persist
-        // hazard: a BLE-only user crosses Baselines.minNightsSeed (4 valid nights) so recovery lights up.
-        // Chronological (oldest-first) replay; a day present in both takes the computed value.
-        val seeded = seedBaselines(
-            hist, nightlyHrvByDay, nightlyRhrByDay, nightlyRespByDay,
-            hrvCfg, rhrCfg, respCfg, baselineEpoch, recoveryEpoch,
-        )
-        var hrvState = seeded.hrv
-        var rhrState = seeded.rhr
-        var respState = seeded.resp
+        // ── Personal history: the import, plus this strap's own days (stored, then fresh as scored) ──
+        val newestScoredDay = AnalyticsEngine.dayString(nowLocalMidnight, tzOffsetSeconds)
+        val storedByDay: Map<String, DailyMetric> =
+            repo.dailyMetrics(computedId, "0000-01-01", newestScoredDay).associateBy { it.day }
+        val importedHrv = hist.associate { it.day to it.avgHrv }
+        val importedRhr = hist.associate { it.day to it.restingHr?.toDouble() }
+        val importedResp = hist.associate { it.day to it.respRateBpm }
+        val ownHrv = storedByDay.mapValues { it.value.avgHrv }.toMutableMap()
+        val ownRhr = storedByDay.mapValues { it.value.restingHr?.toDouble() }.toMutableMap()
+        val ownResp = storedByDay.mapValues { it.value.respRateBpm }.toMutableMap()
         // Skin-temp baseline is on-device-only; seed from nothing (imported rows carry skinTempDevC, not raw mean).
         var skinState: BaselineState? = null
-        // Daily-strain series for the recovery Activity-Balance term, keyed by day: imported strain, each
-        // scored night's computed strain filling a day the import doesn't cover. Read twice below: the
-        // whole-window effort baseline, and a prior-calendar-day lookup in the scoring loop.
+        // Daily-strain series for the recovery Activity-Balance term: imported strain, then each scored
+        // night's computed strain, then stored strap days filling what is still missing.
         val strainByDay = LinkedHashMap<String, Double?>()
         for (d in hist) strainByDay[d.day] = d.strain
         for (res in scoredNights) if (res.daily.day !in strainByDay) strainByDay[res.daily.day] = res.daily.strain
-        val effortBaseline = effortBaselineOver(strainByDay)
-        fun currentBaselines() = ProfileBaselines(
-            hrv = hrvState, restingHR = rhrState,
-            resp = respState.takeIf { it.usable },
-            skinTemp = skinState?.takeIf { it.usable },
-            effort = effortBaseline,
-        )
+        for ((day, row) in storedByDay) if (day !in strainByDay) strainByDay[day] = row.strain
+
+        // A night is judged only against the days before it, so a later night never changes it.
+        fun baselinesFor(day: String): ProfileBaselines {
+            val (hrvDays, hrv) = valuesBefore(day, importedHrv, ownHrv)
+            val (rhrDays, rhr) = valuesBefore(day, importedRhr, ownRhr)
+            val (respDays, resp) = valuesBefore(day, importedResp, ownResp)
+            val (_, effort) = valuesBefore(day, strainByDay, emptyMap())
+            return ProfileBaselines(
+                hrv = Baselines.foldHistory(hrv, hrvDays, hrvCfg, baselineEpoch),
+                restingHR = Baselines.foldHistory(rhr, rhrDays, rhrCfg, recoveryEpoch),
+                resp = Baselines.foldHistory(resp, respDays, respCfg, recoveryEpoch).takeIf { it.usable },
+                skinTemp = skinState?.takeIf { it.usable },
+                effort = Baselines.foldHistory(effort, Baselines.strainCfg).takeIf { it.usable },
+            )
+        }
 
         // Real (non-detected) workouts in the scored window, used to de-duplicate detected bouts so a
         // user with both real sessions and a worn strap doesn't see the same session twice (mergeDaily's
@@ -655,7 +601,7 @@ object IntelligenceEngine {
             repo.workouts("apple-health", windowStart, nowSeconds) +
             repo.workouts("health-connect", windowStart, nowSeconds)
 
-        // ── Pass 2: re-score every night against the now-seeded baseline ──
+        // ── Pass 2: re-score every night, oldest first, against its own earlier history ──
         // Only the recovery composite is recomputed (cheap, baseline-dependent); every other field was
         // already computed in pass 1 (baseline-independent), so the heavy sleep/strain/workout/RSA
         // analysis runs once per night. Recovery stays null until the HRV baseline is usable (honest cold-start).
@@ -693,15 +639,7 @@ object IntelligenceEngine {
             .appleDaily(WhoopRepository.APPLE_HEALTH_SOURCE, "0000-01-01", "9999-12-31")
             .map { it.day }.toHashSet()
 
-        // Nights whose raw R-R is no longer on the phone (e.g. restored from a backup that pruned it) would
-        // re-score with a null HRV and wipe the recovery that was computed back when the raw existed.
-        // Keep the stored HRV / resting HR for those nights so their recovery survives a rescore.
-        val storedByDay: Map<String, DailyMetric> = if (scoredNights.isEmpty()) emptyMap() else runCatching {
-            val keys = scoredNights.map { it.daily.day }
-            repo.dailyMetrics(computedId, keys.minOrNull()!!, keys.maxOrNull()!!).associateBy { it.day }
-        }.getOrDefault(emptyMap())
-
-        for (res in scoredNights) {
+        for (res in scoredNights.asReversed()) {
             // Scope the edits to this day before folding: a userEdited row belongs to the day its night
             // ends on, so filtering here keeps a single-night edit from overriding every night.
             // The effective end is the user's wake when they set one, else the detected one this pass wrote. editOnsetByStart still carries the corrected bedtime for this day's blocks.
@@ -714,11 +652,13 @@ object IntelligenceEngine {
                 res.daily, res.sleepSessions, editsByStart, editOnsetByStart,
                 tzOffsetSeconds, habitualMidsleepSec,
             )
+            // A night whose raw R-R is gone keeps its stored HRV and resting HR.
             val daily = keepStoredVitals(dailyFresh, storedByDay[dailyFresh.day])
             // Skin-temp deviation must be attached before Charge scoring, or the 5%-weighted skin-temp
-            // term never enters the formula.
-            val bl = currentBaselines()
-            val skinTempDevC = recomputeSkinTempDev(res.nightlySkinTempC, bl.skinTemp)
+            // term never enters the formula. A past night keeps the deviation it already had.
+            val bl = baselinesFor(daily.day)
+            val skinTempDevC = storedByDay[daily.day]?.skinTempDevC?.takeIf { daily.day < newestScoredDay }
+                ?: recomputeSkinTempDev(res.nightlySkinTempC, bl.skinTemp)
             val dailyWithSkin = if (skinTempDevC != null) daily.copy(skinTempDevC = skinTempDevC) else daily
             // The prior CALENDAR day's Effort for THIS night's Activity-Balance term, looked up directly
             // (order-independent), persisted on the row so the driver breakdown reads the same input. Absent
@@ -729,11 +669,10 @@ object IntelligenceEngine {
             if (recoveryTraceSink != null) {
                 for (line in recoveryTraceLines(dailyWithSkin, bl, priorEffort)) recoveryTraceSink(line)
             }
-            // Fold this night's values into the running baseline so the NEXT night scores against
-            // strictly prior state (chronological, not shared).
-            daily.avgHrv?.let { hrvState = Baselines.update(hrvState, it, hrvCfg) }
-            daily.restingHr?.let { rhrState = Baselines.update(rhrState, it.toDouble(), rhrCfg) }
-            res.daily.respRateBpm?.let { respState = Baselines.update(respState, it, respCfg) }
+            // This night's values join the history the NEXT night reads.
+            ownHrv[daily.day] = daily.avgHrv
+            ownRhr[daily.day] = daily.restingHr?.toDouble()
+            ownResp[daily.day] = res.daily.respRateBpm
             res.nightlySkinTempC?.let { skinState = Baselines.update(skinState, it, skinCfg) }
             RestScorer.restFromDaily(daily)?.let { rest ->
                 restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "sleep_performance", value = rest))
@@ -927,7 +866,7 @@ object IntelligenceEngine {
         // under-sampled ones from that denser data.
         rescoreManualWorkouts(repo, profile, importedDeviceId, maxHROverride, nowSeconds)
 
-        return out to (healDroppedCount + idleDroppedCount)
+        return out.sortedByDescending { it.day } to (healDroppedCount + idleDroppedCount)
     }
 
     /**

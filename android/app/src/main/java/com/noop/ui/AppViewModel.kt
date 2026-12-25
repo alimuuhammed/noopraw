@@ -757,9 +757,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     flagSet = { NoopPrefs.setEffortRescoreDone(appContext) },
                 )
             }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
-            // One-shot: re-score the recent weeks so stored days carry whole-night HRV and whole-day energy.
-            if (!NoopPrefs.nightHrvRescoreDone(appContext) && rescoreAfterEdit(maxDays = 40)) {
-                NoopPrefs.setNightHrvRescoreDone(appContext)
+            // One-shot: re-score the strap history once so every stored day uses the current rules.
+            if (!NoopPrefs.historyRescoreDone(appContext) && rescoreAfterEdit(maxDays = 400)) {
+                NoopPrefs.setHistoryRescoreDone(appContext)
             }
             while (isActive) {
                 // RE-POLLUTION: a sync since the last tick may have flagged a re-heal (its ingest gate

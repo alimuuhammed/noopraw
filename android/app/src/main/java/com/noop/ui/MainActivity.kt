@@ -738,14 +738,14 @@ object NoopPrefs {
         of(context).edit().putBoolean(KEY_EFFORT_RESCORE_DONE, true).apply()
     }
 
-    private const val KEY_NIGHT_HRV_RESCORE_DONE = "analytics.wholeNightHrvRescore.v2"
+    private const val KEY_HISTORY_RESCORE_DONE = "analytics.historyRescore.earlierNights.v1"
 
-    /** Whether the recent weeks have been re-scored with whole-night HRV and whole-day energy. */
-    fun nightHrvRescoreDone(context: Context): Boolean =
-        of(context).getBoolean(KEY_NIGHT_HRV_RESCORE_DONE, false)
+    /** Whether the strap history has been re-scored with each day judged against earlier nights only. */
+    fun historyRescoreDone(context: Context): Boolean =
+        of(context).getBoolean(KEY_HISTORY_RESCORE_DONE, false)
 
-    fun setNightHrvRescoreDone(context: Context) {
-        of(context).edit().putBoolean(KEY_NIGHT_HRV_RESCORE_DONE, true).apply()
+    fun setHistoryRescoreDone(context: Context) {
+        of(context).edit().putBoolean(KEY_HISTORY_RESCORE_DONE, true).apply()
     }
 
     /** Whether the one-shot implausible-timestamp heal has run. Set true once it completes so the

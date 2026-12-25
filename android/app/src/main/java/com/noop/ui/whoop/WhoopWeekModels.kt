@@ -101,9 +101,9 @@ internal data class RecoveryDayRead(
     val confidence: ScoreConfidence,
 )
 
-/** Fold [days] into the personal baselines, then let analytics score the driver rows for [day]. */
+/** Fold the days before [day] into the personal baselines, then let analytics score its driver rows. */
 internal fun recoveryDayRead(days: List<DailyMetric>, day: DailyMetric?): RecoveryDayRead {
-    val ordered = days.sortedBy { it.day }
+    val ordered = days.filter { day == null || it.day < day.day }.sortedBy { it.day }
     val hrvBaseline = Baselines.foldHistory(ordered.map { it.avgHrv }, Baselines.hrvCfg)
     return RecoveryDayRead(
         drivers = chargeDriversFor(ordered, day, hrvBaseline),

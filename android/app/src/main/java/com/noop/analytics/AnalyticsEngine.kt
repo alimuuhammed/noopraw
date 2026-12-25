@@ -250,19 +250,18 @@ object AnalyticsEngine {
         }
         val efficiency = if (inBedS > 0) effWeighted / inBedS else 0.0
 
-        // The sleep-DURATION figures above are main-night-only, but the physiological aggregates below
-        // (resting HR, HRV, respiration) intentionally use ALL matched sessions: recovery should reflect
-        // the day's best resting physiology, and the main overnight dominates these anyway (in-bed-weighted).
-        // Daily resting HR = lowest per-session resting HR across matched sessions (whoop-rs physio-algo).
-        val restingHRDaily: Int? = RustScores.dailyRestingHr(matched.map { it.restingHR })
+        // Recovery's vitals (resting HR, HRV, respiration, skin temp) read the main night only, so a nap
+        // later in the day cannot move that day's score. Daily resting HR is the lowest of its fragments.
+        val vitalSessions = mainGroup.ifEmpty { matched }
+        val restingHRDaily: Int? = RustScores.dailyRestingHr(vitalSessions.map { it.restingHR })
         // Daily avg HRV: whole-night RMSSD (every 5-min window), weighted by session length. whoop-rs
         // averages the windows inside the spans it is given, so each whole session goes in as one span.
-        val nightlyHrvBySession = matched.map { s ->
+        val nightlyHrvBySession = vitalSessions.map { s ->
             val wholeSession = uniffi.whoop_ffi.SleepSegment(s.start, s.end, uniffi.whoop_ffi.SleepStage.DEEP)
             RustScores.nightlyHrvChecked(s.start, s.end, rr, listOf(wholeSession))
         }
         val avgHRVDaily: Double? = run {
-            val scored = matched.zip(nightlyHrvBySession)
+            val scored = vitalSessions.zip(nightlyHrvBySession)
                 .mapNotNull { (s, h) -> h.value?.let { it to (s.end - s.start) } }
             val seconds = scored.sumOf { it.second }
             if (seconds <= 0L) null else scored.sumOf { it.first * it.second } / seconds
@@ -280,7 +279,7 @@ object AnalyticsEngine {
             // stager's pre-sorted rrS, so sort our own copy of the day's raw rr once here for the re-window.
             val rrSorted = rr.sortedBy { it.ts }
             val allWin = ArrayList<SleepStager.HrvWindow>()
-            for (s in matched) {
+            for (s in vitalSessions) {
                 val wins = SleepStager.sessionHrvWindows(s.start, s.end, rrSorted, s.stages)
                 if (hrvWindowDetail) {
                     for (w in wins) {
@@ -313,7 +312,7 @@ object AnalyticsEngine {
         // respRateFromRr): an on-device estimate, not a cloud/clinical value. Night value = median of
         // finite per-session estimates over each matched in-bed session; null when none are finite.
         val respRateDaily: Double? = run {
-            val perSession = matched
+            val perSession = vitalSessions
                 .mapNotNull { RustScores.respRateFromRr(rr, it.start, it.end) }
                 .filter { it.isFinite() }
             if (perSession.isEmpty()) null else RustScores.median(perSession)
@@ -324,7 +323,7 @@ object AnalyticsEngine {
         // Wear-gated in-bed mean, harvested baseline-independent every pass, plus the deviation against
         // the personal baseline (null in pass 1, when baselines.skinTemp is null; re-derived in pass 2,
         // mirroring avgHrv→recovery). Computed before Charge so its skin-temp penalty can read it. APPROXIMATE.
-        val nightlySkinTempC = wornNightlySkinTempC(matched, hr, skinTemp, skinTempFamily, skinTempAnchorRaw)
+        val nightlySkinTempC = wornNightlySkinTempC(vitalSessions, hr, skinTemp, skinTempFamily, skinTempAnchorRaw)
         val skinTempDevC: Double? = nightlySkinTempC?.let { v ->
             baselines.skinTemp?.takeIf { it.usable }?.let { round2(Baselines.deviation(v, it).delta) }
         }
